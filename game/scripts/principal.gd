@@ -1,0 +1,130 @@
+extends Node3D
+## Cena principal: ceu, dia/noite, camera, menu e ligacao entre os sistemas.
+var mundo: Mundo; var carro: Carro; var trafego: Trafego; var hud: Hud; var menu: Control
+var sol: DirectionalLight3D; var amb: Environment; var ceu: ProceduralSkyMaterial; var cam: Camera3D; var postes: Array = []
+var hora := 16.0; var noite := 0.0; var modo_cam := 0; var jogando := false; var carregando := true; var destino := []; var girar := 0.6; var _ti := 0.0; var fora_t := 0.0; var ultimo := []
+var ids: Array = Carro.FICHAS.keys(); var sel := 0; var cores := [Color(.75, .03, .03), Color(.02, .10, .45), Color(.9, .55, .02), Color(.02, .02, .025), Color(.85, .85, .85), Color(.03, .35, .12), Color(.35, .03, .45)]; var cor := 0; var lugar := 0; var qual := 2; var passa := true
+var rotulos := {}; var tela: Label; var sombra_cfg := [0, 90, 160]
+const SALVO := "user://opcoes.json"
+func _ready() -> void:
+	Engine.max_fps = 60; _abrir()
+	amb = Environment.new(); ceu = ProceduralSkyMaterial.new(); var s := Sky.new(); s.sky_material = ceu; s.process_mode = Sky.PROCESS_MODE_INCREMENTAL; s.radiance_size = Sky.RADIANCE_SIZE_128; amb.background_mode = Environment.BG_SKY; amb.sky = s; amb.ambient_light_source = Environment.AMBIENT_SOURCE_COLOR; amb.ambient_light_sky_contribution = .35; amb.tonemap_mode = Environment.TONE_MAPPER_FILMIC; amb.fog_enabled = true; amb.fog_mode = Environment.FOG_MODE_EXPONENTIAL; amb.fog_density = .00016; amb.fog_sky_affect = .12; amb.glow_enabled = true; amb.glow_intensity = .5; amb.glow_bloom = .02; amb.glow_hdr_threshold = 1.1
+	var we := WorldEnvironment.new(); we.environment = amb; add_child(we)
+	sol = DirectionalLight3D.new(); sol.shadow_enabled = true; sol.directional_shadow_mode = DirectionalLight3D.SHADOW_PARALLEL_2_SPLITS; sol.shadow_bias = .06; sol.shadow_normal_bias = 1.6; add_child(sol)
+	cam = Camera3D.new(); cam.far = 9000; cam.near = .15; cam.physics_interpolation_mode = Node.PHYSICS_INTERPOLATION_MODE_OFF; add_child(cam)
+	for i in 5: var o := OmniLight3D.new(); o.light_color = Color(1, .68, .34); o.omni_range = 19; o.omni_attenuation = 1.1; o.light_energy = 0; add_child(o); postes.append(o)
+	mundo = Mundo.new(); add_child(mundo); carro = Carro.new(); carro.mundo = mundo; carro.freeze = true; add_child(carro); trafego = Trafego.new(); trafego.mundo = mundo; trafego.jogador = carro; add_child(trafego)
+	mundo.origem_mudou.connect(func(d): var v := carro.linear_velocity; var w := carro.angular_velocity; carro.global_position += d; carro.linear_velocity = v; carro.angular_velocity = w; carro.reset_physics_interpolation(); cam.position += d; trafego.mover(d))
+	var cl := CanvasLayer.new(); add_child(cl); hud = Hud.new(); hud.jogo = self; hud.carro = carro; hud.mundo = mundo; hud.visible = false; cl.add_child(hud); _menu(cl); _qualidade(); _trocar(); ir(lugar); _luz()
+	if OS.get_cmdline_user_args().size(): var t: Node = load("res://scripts/teste.gd").new(); t.j = self; add_child(t)
+func _abrir() -> void:
+	if FileAccess.file_exists(SALVO):
+		var d = JSON.parse_string(FileAccess.get_file_as_string(SALVO))
+		if d is Dictionary: sel = clampi(d.get("carro", 0), 0, ids.size() - 1); cor = clampi(d.get("cor", 0), 0, cores.size() - 1); qual = clampi(d.get("qual", 2), 0, 2); hora = d.get("hora", 16.0); lugar = clampi(d.get("lugar", 0), 0, 10)
+func _salvar() -> void: var f := FileAccess.open(SALVO, FileAccess.WRITE); if f: f.store_string(JSON.stringify({carro = sel, cor = cor, qual = qual, hora = hora, lugar = lugar}))
+func _qualidade() -> void:
+	mundo.raio = [1, 2, 3][qual]; mundo.fracao_mato = [.4, .75, 1.0][qual]; trafego.limite = [12, 20, 28][qual]; get_viewport().scaling_3d_scale = [.65, .82, 1.0][qual]; get_viewport().msaa_3d = Viewport.MSAA_DISABLED if qual == 0 else Viewport.MSAA_2X; sol.shadow_enabled = qual > 0; sol.directional_shadow_max_distance = sombra_cfg[qual]; amb.glow_enabled = qual > 0; mundo.alvo_chave = Vector2i(99999, 99999)
+	for e in mundo.mats.pista: pass
+func _trocar() -> void: carro.montar(ids[sel], cores[cor]); carro.luzes(noite); carro.tocar(jogando)
+func ir(i: int) -> void:
+	lugar = i; destino = mundo.mapa.pontos[i][1]; carregando = true; carro.freeze = true; trafego.limpar(); var g := Vector2(destino[0], destino[1]); mundo.recentrar(g); carro.global_position = mundo.local(g, mundo.h_longe(g.x, g.y) + 3); mundo.alvo_chave = Vector2i(99999, 99999)
+func botao(n: String) -> void:
+	match n:
+		"cam": modo_cam = (modo_cam + 1) % 3
+		"menu": jogando = false; hud.visible = false; hud.toques.clear(); menu.visible = true; carro.freeze = true; carro.tocar(false)
+		"volta": _voltar()
+func _voltar() -> void:
+	# devolve para a via mais proxima, virado no sentido em que estava
+	var g := mundo.global2d(carro.global_position); var c := Mundo.chave(g); var m := 1e18; var r = null; var fr := -carro.global_transform.basis.z; var f2 := Vector2(fr.x, fr.z)
+	for dx in range(-1, 2):
+		for dz in range(-1, 2):
+			var k := c + Vector2i(dx, dz); var b = mundo.blocos.get(k)
+			if b:
+				for v in b.vias:
+					for j in v.p.size() - 1: var o := Vector2(k) * Mundo.CS; var q := Geometry2D.get_closest_point_to_segment(g, o + v.p[j], o + v.p[j + 1]); var e := q.distance_squared_to(g); if e < m: m = e; r = [q, (v.p[j + 1] - v.p[j]).normalized()]
+	if r == null: ir(lugar); return
+	var d: Vector2 = r[1] if r[1].dot(f2) > 0 else -r[1]; carro.colocar(r[0] + Vector2(-d.y, d.x) * 1.8, atan2(d.x, d.y)); hud.avisar("De volta à pista")
+func _physics_process(dt: float) -> void:
+	if not is_instance_valid(mundo): return
+	var g := mundo.global2d(carro.global_position)
+	if not carregando: mundo.recentrar(g); g = mundo.global2d(carro.global_position)
+	mundo.colisores(g, dt)
+	if jogando and not carregando:
+		if not has_meta("auto"): hud.comandos(dt)
+		if carro.capotado > 2.5: _voltar()
+		var y := mundo.altura(g)
+		if carro.global_position.y < y - 8: carro.colocar(g, carro.global_rotation.y + PI)
+		if not mundo.indice.has(Mundo.chave(g)): fora_t += dt; hud.avisar("Fim do mapa: volte para a pista"); if fora_t > 4: fora_t = 0; ir(lugar)
+		else: fora_t = 0
+		if not mundo.pronto_em(g): if not mundo.blocos.has(Mundo.chave(g)) and mundo.indice.has(Mundo.chave(g)): carro.freeze = true
+		elif carro.freeze: carro.freeze = false
+func _process(dt: float) -> void:
+	var g := mundo.global2d(carro.get_global_transform_interpolated().origin); mundo.atualizar(g, carregando); Marcos.assentar(mundo)
+	if carregando:
+		tela.text = "Carregando %s…" % mundo.mapa.pontos[lugar][0]; tela.visible = true
+		if mundo.pronto_em(Vector2(destino[0], destino[1])) and mundo.blocos.has(Mundo.chave(Vector2(destino[0], destino[1]))) and mundo.blocos[Mundo.chave(Vector2(destino[0], destino[1]))].has("corpo") and get_tree().get_frame() % 3 == 0:
+			carregando = false; tela.visible = false; carro.colocar(Vector2(destino[0], destino[1]) + Vector2(-cos(destino[2]), sin(destino[2])) * 2.0, destino[2]); carro.position.y -= .3; carro.freeze = not jogando
+	if passa and jogando: hora = fmod(hora + dt / 45.0, 24.0)
+	_ti -= dt
+	if _ti < 0: _ti = .25; _luz(); _info(g)
+	_camera(dt)
+func _info(g: Vector2) -> void:
+	if not jogando: return
+	var r := mundo.na_rota(g); var t := ""
+	if r[1] < 60: t = "%s · km %.1f · Quixadá a %.1f km" % ["BR-116" if r[0] < mundo.mapa.km_br122 else "BR-122", r[0], mundo.mapa.km - r[0]]
+	else:
+		var m := 1e18; for p in mundo.mapa.pontos: var e := Vector2(p[1][0], p[1][1]).distance_squared_to(g); if e < m: m = e; t = "Perto de " + p[0]
+	hud.info = {local = t, hora = "%02d:%02d" % [int(hora), int(fmod(hora, 1.0) * 60)]}
+func _luz() -> void:
+	var el := sin((hora - 6.0) / 12.0 * PI); noite = smoothstep(.14, -.10, el); var p := smoothstep(.55, .02, el) * (1 - noite); RenderingServer.global_shader_parameter_set("noite", noite)
+	var az := deg_to_rad(80 - (hora - 6) / 12.0 * 140)
+	if el > -.06: sol.rotation = Vector3(-maxf(asin(clampf(el, .05, 1)), .06), az, 0); sol.light_energy = 1.55 * smoothstep(-.06, .30, el) ; sol.light_color = Color(1, .96, .88).lerp(Color(1, .55, .25), p)
+	else: sol.rotation = Vector3(-.9, .6, 0); sol.light_energy = .10; sol.light_color = Color(.55, .68, 1)
+	ceu.sky_top_color = Color(.12, .32, .68).lerp(Color(.16, .22, .45), p).lerp(Color(.006, .010, .028), noite); ceu.sky_horizon_color = Color(.62, .74, .86).lerp(Color(.95, .55, .28), p).lerp(Color(.035, .038, .065), noite); ceu.ground_horizon_color = ceu.sky_horizon_color; ceu.ground_bottom_color = Color(.25, .22, .18).lerp(Color(.01, .01, .015), noite); ceu.sun_angle_max = 12; ceu.sky_energy_multiplier = 1.0
+	amb.ambient_light_color = Color(.86, .84, .80).lerp(Color(.85, .66, .56), p).lerp(Color(.20, .24, .38), noite); amb.ambient_light_energy = lerpf(lerpf(.62, .5, p), .55, noite); amb.fog_light_color = Color(.66, .74, .82).lerp(Color(.85, .55, .35), p).lerp(Color(.02, .024, .045), noite); amb.fog_light_energy = 1.0; amb.fog_density = .00013
+	carro.luzes(noite); trafego.luzes(noite)
+	var l := mundo.postes_perto(mundo.global2d(carro.global_position), 5) if noite > .05 else []
+	for i in 5: postes[i].visible = i < l.size(); if i < l.size(): postes[i].position = l[i][1]; postes[i].light_energy = noite * 2.0
+func _camera(dt: float) -> void:
+	var T := carro.get_global_transform_interpolated(); var p := T.origin
+	if not jogando or carregando:
+		girar += dt * .12; var a := T.basis.get_euler().y + girar; var alvo := p + Vector3(sin(a) * 5.4, 1.5, cos(a) * 5.4); cam.position = alvo; cam.look_at(p + Vector3(0, .6, 0)); cam.h_offset = 1.0; cam.fov = 48; return
+	cam.h_offset = 0
+	var fr := -T.basis.z; var v := carro.kmh; cam.fov = lerpf(cam.fov, 64 + clampf(v / 220, 0, 1) * 20 + (6 if carro.nitro and carro.tanque > 0 else 0), 1 - exp(-dt * 4))
+	if modo_cam == 2: cam.global_transform = T * Transform3D(Basis.IDENTITY, Vector3(0, 1.05, -carro.J.L * .32)); return
+	var d := 5.6 if modo_cam == 0 else 8.2; var h := 1.95 if modo_cam == 0 else 3.1; var pl := Vector3(fr.x, 0, fr.z).normalized(); var vv := carro.linear_velocity; vv.y = 0
+	if vv.length() > 6 and vv.dot(pl) > 0: pl = pl.lerp(vv.normalized(), .45).normalized()
+	var at: Vector3 = get_meta("cdir", pl); at = at.slerp(pl, 1 - exp(-dt * 6)) if at.dot(pl) > -.95 else pl; set_meta("cdir", at)
+	var q := p - at * d + Vector3(0, h, 0); var rq := PhysicsRayQueryParameters3D.create(p + Vector3(0, 1.3, 0), q, 3); var hit := get_world_3d().direct_space_state.intersect_ray(rq)
+	if hit: q = hit.position + hit.normal * .25
+	var tr := .012 * clampf(v / 120, 0, 1) if carro.piso.tipo in [1, 2, 3] else 0.0; cam.position = q + Vector3(randf() - .5, randf() - .5, 0) * tr; cam.look_at(p + Vector3(0, 1.05, 0) + at * 3.5)
+# ------------------------------------------------------------------ menu
+func _menu(cl: CanvasLayer) -> void:
+	menu = Control.new(); menu.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT); menu.mouse_filter = Control.MOUSE_FILTER_IGNORE; cl.add_child(menu)
+	tela = Label.new(); tela.set_anchors_and_offsets_preset(Control.PRESET_CENTER_BOTTOM); tela.grow_horizontal = Control.GROW_DIRECTION_BOTH; tela.position.y -= 70; tela.add_theme_font_size_override("font_size", 28); tela.add_theme_constant_override("outline_size", 8); tela.add_theme_color_override("font_outline_color", Color(0, 0, 0, .6)); cl.add_child(tela)
+	var pn := PanelContainer.new(); var sb := StyleBoxFlat.new(); sb.bg_color = Color(.03, .05, .08, .86); sb.border_width_right = 5; sb.border_color = Color(1, .62, .08); sb.content_margin_left = 44; sb.content_margin_right = 34; sb.content_margin_top = 22; sb.content_margin_bottom = 22; pn.add_theme_stylebox_override("panel", sb); pn.set_anchors_and_offsets_preset(Control.PRESET_LEFT_WIDE); pn.custom_minimum_size.x = 610; menu.add_child(pn)
+	var vb := VBoxContainer.new(); vb.add_theme_constant_override("separation", 12); vb.alignment = BoxContainer.ALIGNMENT_CENTER; pn.add_child(vb)
+	var t := Label.new(); t.text = "ASFALTO & CARROÇAL"; t.add_theme_font_size_override("font_size", 40); t.add_theme_color_override("font_color", Color(1, .68, .12)); vb.add_child(t); var st := Label.new(); st.text = "Fortaleza → Quixadá pela BR-116"; st.add_theme_font_size_override("font_size", 20); vb.add_child(st)
+	_linha(vb, "carro", "Carro", func(d): sel = posmod(sel + d, ids.size()); _trocar(); carro.freeze = true)
+	_linha(vb, "cor", "Cor", func(d): cor = posmod(cor + d, cores.size()); carro.cor = cores[cor]; carro.mat_pintura.albedo_color = cores[cor])
+	_linha(vb, "lugar", "Local", func(d): ir(posmod(lugar + d, mundo.mapa.pontos.size())))
+	_linha(vb, "hora", "Horário", func(d): hora = fposmod(roundf(hora) + d * 2, 24); _luz())
+	_linha(vb, "qual", "Gráficos", func(d): qual = posmod(qual + d, 3); _qualidade())
+	var b := Button.new(); b.text = "DIRIGIR"; b.custom_minimum_size.y = 76; b.add_theme_font_size_override("font_size", 34); _estilo(b, Color(1, .60, .05), Color(.05, .05, .05)); b.pressed.connect(dirigir); vb.add_child(b); _rot()
+	var cr := Label.new(); cr.text = "Mapa: © OpenStreetMap, Overture Maps · Relevo: SRTM · Texturas: Poly Haven"; cr.add_theme_font_size_override("font_size", 13); cr.modulate.a = .6; vb.add_child(cr)
+func _estilo(b: Button, bg: Color, fg: Color) -> void:
+	for e in ["normal", "hover", "pressed"]: var s := StyleBoxFlat.new(); s.bg_color = bg.lightened(.12) if e == "hover" else bg.darkened(.2) if e == "pressed" else bg; s.set_corner_radius_all(6); b.add_theme_stylebox_override(e, s)
+	for e in ["font_color", "font_hover_color", "font_pressed_color", "font_focus_color"]: b.add_theme_color_override(e, fg)
+	b.focus_mode = Control.FOCUS_NONE
+func _linha(vb: Control, id: String, nome: String, f: Callable) -> void:
+	var h := HBoxContainer.new(); h.add_theme_constant_override("separation", 8); vb.add_child(h); var n := Label.new(); n.text = nome; n.custom_minimum_size.x = 100; n.add_theme_font_size_override("font_size", 20); n.modulate.a = .7; h.add_child(n)
+	var a := Button.new(); a.text = "◀"; var l := Label.new(); l.size_flags_horizontal = Control.SIZE_EXPAND_FILL; l.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER; l.add_theme_font_size_override("font_size", 23); l.clip_text = true; var b := Button.new(); b.text = "▶"
+	for x in [[a, -1], [b, 1]]: x[0].custom_minimum_size = Vector2(64, 58); x[0].add_theme_font_size_override("font_size", 24); _estilo(x[0], Color(.13, .18, .25), Color.WHITE); x[0].pressed.connect(func(): f.call(x[1]); _rot())
+	h.add_child(a); h.add_child(l); h.add_child(b); rotulos[id] = l
+func _rot() -> void:
+	var F: Dictionary = Carro.FICHAS[ids[sel]]; rotulos.carro.text = "%s · %d cv" % [F.nome, F.cv]; rotulos.cor.text = ["Vermelho", "Azul", "Laranja", "Preto", "Branco", "Verde", "Roxo"][cor]; rotulos.cor.add_theme_color_override("font_color", cores[cor].lightened(.45)); rotulos.lugar.text = mundo.mapa.pontos[lugar][0]; rotulos.hora.text = "%02d:00" % int(hora); rotulos.qual.text = ["Baixo", "Médio", "Alto"][qual]
+func dirigir() -> void: jogando = true; menu.visible = false; hud.visible = true; carro.freeze = carregando; carro.tocar(true); _salvar()
+func _notification(w: int) -> void:
+	if w == NOTIFICATION_WM_GO_BACK_REQUEST:
+		if jogando: botao("menu")
+		else: get_tree().quit()

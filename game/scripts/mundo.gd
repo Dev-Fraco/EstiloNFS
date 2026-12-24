@@ -1,0 +1,450 @@
+class_name Mundo
+extends Node3D
+## Carrega o mapa real em blocos de 512 m, em segundo plano, com origem flutuante.
+const CS := 512.0
+const N := 32
+const ST := 16.0
+const ANG := TAU / 65535.0
+enum { ASFALTO, CALCAMENTO, TERRA, FORA, ROCHA, LAMA, AREIA }
+var bin: PackedByteArray
+var indice := {}            # Vector2i -> [offset, tam, bruto]
+var blocos := {}            # Vector2i -> Dictionary com nos e dados
+var pedidos := {}           # Vector2i -> task id
+var prontos: Array = []
+var trava := Mutex.new()
+var origem := Vector2i.ZERO # bloco que esta no (0,0,0) do Godot
+var raio := 2
+var fracao_mato := 1.0
+var mapa: Dictionary
+var rota: PackedVector2Array
+var rota_km: PackedFloat32Array
+var malhas := {}
+var mats := {}
+var nos_pontas := {}        # Vector2i (metro) -> Array de [chave, i, fim]
+var longe := {}
+var no_longe: MeshInstance3D
+var longe_centro := Vector2(1e9, 1e9)
+var longe_task := -1
+var longe_novo = null
+var marcos: Array = []      # [no, pos global Vector3 double via arrays]
+var corpos: Array = []
+var alvo_chave := Vector2i(99999, 99999)
+var _col_t := 0.0
+var _bicho_t := 0.0
+signal origem_mudou(delta: Vector3)
+
+func _ready() -> void:
+	bin = FileAccess.get_file_as_bytes("res://data/mundo.bin")
+	var n := bin.decode_u32(4)
+	var base := 8 + n * 16
+	for i in n:
+		var o := 8 + i * 16
+		indice[Vector2i(bin.decode_s16(o), bin.decode_s16(o + 2))] = [base + bin.decode_u32(o + 4), bin.decode_u32(o + 8), bin.decode_u32(o + 12)]
+	mapa = JSON.parse_string(FileAccess.get_file_as_string("res://data/mapa.json"))
+	var ac := 0.0
+	for p in mapa.rota:
+		var v := Vector2(p[0], p[1])
+		if rota.size(): ac += rota[rota.size() - 1].distance_to(v)
+		rota.append(v); rota_km.append(ac / 1000.0)
+	var f := FileAccess.open("res://data/longe.bin", FileAccess.READ)
+	longe = {x = f.get_float(), z = f.get_float(), nx = f.get_32(), nz = f.get_32()}
+	longe.h = f.get_buffer(f.get_length() - 16).decompress(longe.nx * longe.nz * 2, FileAccess.COMPRESSION_DEFLATE)
+	_materiais()
+	_prefabs()
+	no_longe = MeshInstance3D.new(); no_longe.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF; add_child(no_longe)
+	for i in 70:
+		var b := StaticBody3D.new(); b.collision_layer = 2; b.collision_mask = 0
+		var c := CollisionShape3D.new(); c.shape = BoxShape3D.new(); b.add_child(c); b.position = Vector3(0, -900 - i * 5, 0); add_child(b); corpos.append(b)
+	Marcos.criar(self)
+
+func _tx(n: String) -> Texture2D: return load("res://textures/" + n)
+func _mat(sh: String, p: Dictionary) -> ShaderMaterial:
+	var m := ShaderMaterial.new(); m.shader = load("res://shaders/%s.gdshader" % sh)
+	for k in p: m.set_shader_parameter(k, p[k])
+	return m
+func _materiais() -> void:
+	mats.terreno = _mat("terreno", {t_sertao = _tx("sertao_cor.jpg"), t_urbano = _tx("calcada_cor.jpg"), t_rocha = _tx("rocha_cor.jpg"), t_lama = _tx("lama_cor.jpg"), t_areia = _tx("areia_cor.jpg")})
+	mats.longe = _mat("longe", {t_rocha = _tx("rocha_cor.jpg")})
+	mats.pista = [
+		_mat("pista", {tex = _tx("asfalto_cor.jpg"), nor = _tx("asfalto_nor.jpg"), tipo = 0, camada = 3.0}),
+		_mat("pista", {tex = _tx("calcamento_cor.jpg"), nor = _tx("calcamento_nor.jpg"), tipo = 1, camada = 2.0}),
+		_mat("pista", {tex = _tx("terra_cor.jpg"), nor = _tx("terra_nor.jpg"), tipo = 2, camada = 1.0}),
+		_mat("pista", {tex = _tx("calcada_cor.jpg"), nor = _tx("asfalto_nor.jpg"), tipo = 3, camada = 0.0})]
+	for i in 6: mats["casa%d" % i] = _mat("casa", {reboco = _tx("reboco_cor.jpg"), telha = _tx("telha_cor.jpg"), tipo = i})
+	mats.planta = _mat("planta", {folhas = _tx("folhas.png"), vento = 1.0, copa = 3.35})
+	mats.fixo = _mat("planta", {folhas = _tx("folhas.png")})
+	for e: Array in [["boi", Vector3(1.0, .66, .8)], ["bode", Vector3(.6, .34, 1.35)], ["cavalo", Vector3(1.25, .70, 1.2)]]: mats[e[0]] = _mat("planta", {folhas = _tx("folhas.png"), bicho = 1.0, ombro = e[1]})
+	mats.rocha = _mat("rocha", {tex = _tx("rocha_cor.jpg"), nor = _tx("rocha_nor.jpg")})
+	mats.luz = _mat("luz_chao", {})
+	var pd := StandardMaterial3D.new(); pd.albedo_texture = _tx("muro_pedra_cor.jpg"); pd.normal_enabled = true; pd.normal_texture = _tx("muro_pedra_nor.jpg"); pd.uv1_scale = Vector3(.25, .25, .25); pd.roughness = .95; pd.albedo_color = Color(.62, .60, .58); pd.cull_mode = BaseMaterial3D.CULL_DISABLED; mats.pedra = pd
+
+func _prefabs() -> void:
+	for i in 6: malhas["casa%d" % i] = [_casa(i, true), _casa(i, false)]
+	for n in ["carnauba", "catingueira", "mandacaru", "juazeiro", "coqueiro", "moita", "cerca", "poste", "boi", "bode", "cavalo"]:
+		malhas[n] = _malha_glb(n, mats[n] if n in ["boi", "bode", "cavalo"] else mats.fixo if n in ["cerca", "poste", "mandacaru"] else mats.planta)
+	var q := PlaneMesh.new(); q.size = Vector2(26, 26); q.material = mats.luz; malhas.luz = q
+
+func _malha_glb(n: String, m: Material) -> Mesh:
+	var c: Node = load("res://models/%s.glb" % n).instantiate()
+	var mi: MeshInstance3D = c.find_children("*", "MeshInstance3D", true, false)[0]
+	var r: Mesh = mi.mesh.duplicate()
+	for s in r.get_surface_count(): r.surface_set_material(s, m)
+	c.free(); return r
+
+## Casa unitaria: x,z em [-.5,.5], y em [0,1] + deslocamento em metros no CUSTOM0
+func _casa(t: int, det: bool) -> ArrayMesh:
+	var st := SurfaceTool.new(); st.begin(Mesh.PRIMITIVE_TRIANGLES); st.set_custom_format(0, SurfaceTool.CUSTOM_RGBA_FLOAT)
+	var tri := func(p: Array, o: Array, nn: Vector3, parte: int) -> void:
+		for i in 3: st.set_normal(nn); st.set_uv2(Vector2(parte, 0)); st.set_custom(0, o[i]); st.add_vertex(p[i])
+	# quad com vertices em ordem anti-horaria vista de fora
+	var quad := func(p: Array, o: Array, nn: Vector3, parte: int) -> void:
+		tri.call([p[0], p[2], p[1]], [o[0], o[2], o[1]], nn, parte); tri.call([p[0], p[3], p[2]], [o[0], o[3], o[2]], nn, parte)
+	# caixa de a (unit)+oa (m) ate b+ob
+	var caixa := func(a: Vector3, oa: Vector3, b: Vector3, ob: Vector3, parte: int, faces := "xXzZY") -> void:
+		var v := func(i: int, j: int, k: int) -> Array:
+			return [Vector3(b.x if i else a.x, b.y if j else a.y, b.z if k else a.z), Color(ob.x if i else oa.x, ob.y if j else oa.y, ob.z if k else oa.z, 0)]
+		var F := {"Z": [[0,0,1],[1,0,1],[1,1,1],[0,1,1],Vector3.BACK], "z": [[1,0,0],[0,0,0],[0,1,0],[1,1,0],Vector3.FORWARD], "X": [[1,0,1],[1,0,0],[1,1,0],[1,1,1],Vector3.RIGHT], "x": [[0,0,0],[0,0,1],[0,1,1],[0,1,0],Vector3.LEFT], "Y": [[0,1,1],[1,1,1],[1,1,0],[0,1,0],Vector3.UP], "y": [[0,0,0],[1,0,0],[1,0,1],[0,0,1],Vector3.DOWN]}
+		for f in faces:
+			var P := []; var O := []
+			for q in 4: var r: Array = v.call(F[f][q][0], F[f][q][1], F[f][q][2]); P.append(r[0]); O.append(r[1])
+			quad.call(P, O, F[f][4], parte)
+	var A := Vector3(-.5, 0, -.5); var B := Vector3(.5, 1, .5); var Z3 := Vector3.ZERO
+	caixa.call(A, Vector3(0, -1.6, 0), B, Z3, 0, "xXzZ" if t in [1, 2, 4] else "xXzZY")
+	if t in [1, 2, 4]: # duas aguas, cumeeira paralela a rua
+		var k := .24 if t != 4 else .10; var pt := 1 if t != 4 else 5; var e := .45 if t != 4 else .15; var ny := Vector3(0, 1, k * 2).normalized(); var nz := Vector3(0, 1, -k * 2).normalized()
+		quad.call([Vector3(-.5, 1, .5), Vector3(.5, 1, .5), Vector3(.5, 1, 0), Vector3(-.5, 1, 0)], [Color(-e, -e * k * 2, e, 0), Color(e, -e * k * 2, e, 0), Color(e, 0, 0, k), Color(-e, 0, 0, k)], ny, pt)
+		quad.call([Vector3(.5, 1, -.5), Vector3(-.5, 1, -.5), Vector3(-.5, 1, 0), Vector3(.5, 1, 0)], [Color(e, -e * k * 2, -e, 0), Color(-e, -e * k * 2, -e, 0), Color(-e, 0, 0, k), Color(e, 0, 0, k)], nz, pt)
+		tri.call([Vector3(.5, 1, .5), Vector3(.5, 1, 0), Vector3(.5, 1, -.5)], [Color(0, 0, 0, 0), Color(0, 0, 0, k), Color(0, 0, 0, 0)], Vector3.RIGHT, 0)
+		tri.call([Vector3(-.5, 1, -.5), Vector3(-.5, 1, 0), Vector3(-.5, 1, .5)], [Color(0, 0, 0, 0), Color(0, 0, 0, k), Color(0, 0, 0, 0)], Vector3.LEFT, 0)
+	if t == 2: # alpendre
+		quad.call([Vector3(-.5, 1, .5), Vector3(.5, 1, .5), Vector3(.5, 1, .5), Vector3(-.5, 1, .5)], [Color(-.45, -.75, 2.6, 0), Color(.45, -.75, 2.6, 0), Color(.45, -.1, .1, 0), Color(-.45, -.1, .1, 0)], Vector3(0, 1, .28).normalized(), 1)
+		if det:
+			for x: float in [-.5, -.17, .17, .5]: caixa.call(Vector3(x, 0, .5), Vector3(-.09, -1, 2.2), Vector3(x, 1, .5), Vector3(.09, -.7, 2.38), 6, "xXzZ")
+			caixa.call(Vector3(-.5, 0, .5), Vector3(0, -1.6, 0), Vector3(.5, 0, .5), Vector3(0, .18, 2.5), 2)
+	if t == 0 or t == 3: # platibanda com moldura
+		caixa.call(Vector3(-.5, 1, .5), Vector3(0, 0, -.18), Vector3(.5, 1, .5), Vector3(0, .75, .02), 0 if t == 0 else 2)
+		if det:
+			caixa.call(Vector3(-.5, 1, .5), Vector3(0, .75, -.24), Vector3(.5, 1, .5), Vector3(0, .88, .12), 2, "xXzZYy"); caixa.call(Vector3(-.5, 1, .5), Vector3(0, -.12, 0), Vector3(.5, 1, .5), Vector3(0, .0, .08), 2, "xXZYy")
+			if t == 0: caixa.call(Vector3(-.18, 1, .5), Vector3(0, .85, -.2), Vector3(.18, 1, .5), Vector3(0, 1.25, .06), 2)
+			caixa.call(Vector3(.2, 1, -.2), Vector3(-.6, 0, -.6), Vector3(.2, 1, -.2), Vector3(.6, 1.0, .6), 2 if t == 0 else 5)
+	if t == 3: # marquise e letreiro
+		caixa.call(Vector3(-.5, 0, .5), Vector3(0, 2.72, 0), Vector3(.5, 0, .5), Vector3(0, 2.86, 1.25), 2, "xXZYy")
+		caixa.call(Vector3(-.46, 0, .5), Vector3(0, 2.95, 0), Vector3(.46, 0, .5), Vector3(0, 3.9, .16), 4, "xXZYy")
+	if t == 4: caixa.call(Vector3(-.5, 1, .5), Vector3(0, 0, -.15), Vector3(.5, 1, .5), Vector3(0, .6, .05), 2)
+	if t == 5:
+		caixa.call(Vector3(0, 1, 0), Vector3(-2.5, 0, -2.5), Vector3(0, 1, 0), Vector3(2.5, 3.2, 2.5), 2)
+		if det: caixa.call(Vector3(-.5, 0, .5), Vector3(-.3, 2.75, 0), Vector3(.5, 0, .5), Vector3(.3, 3.05, 1.6), 2, "xXZYy"); caixa.call(Vector3(-.5, 1, .5), Vector3(-.15, 0, -.3), Vector3(.5, 1, .5), Vector3(.15, 1.1, .15), 2)
+	var m := st.commit(); m.surface_set_material(0, mats["casa%d" % t]); return m
+
+# ------------------------------------------------------------------ alturas
+static func h_bloco(H: PackedFloat32Array, x: float, z: float) -> float:
+	var fx := clampf(x / ST, 0, N - .0001); var fz := clampf(z / ST, 0, N - .0001); var i := int(fx); var j := int(fz); fx -= i; fz -= j
+	var o := j * (N + 1) + i; var a := H[o]; var b := H[o + 1]; var c := H[o + N + 1]; var d := H[o + N + 2]
+	return a + (b - a) * fx + (c - a) * fz if fx + fz <= 1.0 else d + (c - d) * (1.0 - fx) + (b - d) * (1.0 - fz)
+func global2d(p: Vector3) -> Vector2: return Vector2(p.x + origem.x * CS, p.z + origem.y * CS)
+func local(g: Vector2, y := 0.0) -> Vector3: return Vector3(g.x - origem.x * CS, y, g.y - origem.y * CS)
+static func chave(g: Vector2) -> Vector2i: return Vector2i(floori(g.x / CS), floori(g.y / CS))
+func altura(g: Vector2) -> float:
+	var k := chave(g); var b = blocos.get(k)
+	if b: return h_bloco(b.H, g.x - k.x * CS, g.y - k.y * CS)
+	return h_longe(g.x, g.y)
+func h_longe(x: float, z: float) -> float:
+	var fx := clampf((x - longe.x) / 90.0, 0, longe.nx - 1.01); var fz := clampf((z - longe.z) / 90.0, 0, longe.nz - 1.01); var i := int(fx); var j := int(fz); fx -= i; fz -= j
+	var H: PackedByteArray = longe.h; var nx: int = longe.nx; var o := (j * nx + i) * 2
+	return lerpf(lerpf(H.decode_u16(o), H.decode_u16(o + 2), fx), lerpf(H.decode_u16(o + nx * 2), H.decode_u16(o + nx * 2 + 2), fx), fz) / 50.0 - 20.0
+
+## Tipo de piso, classe da via, urbano? no ponto global
+func piso(g: Vector2) -> Dictionary:
+	var k := chave(g); var b = blocos.get(k); var r := {tipo = FORA, via = -1, urbano = false, dist = 99.0}
+	if not b: return r
+	var p := g - Vector2(k) * CS; var melhor := 99.0
+	for i in b.vias.size():
+		var v: Dictionary = b.vias[i]
+		if not v.caixa.has_point(p): continue
+		var P: PackedVector2Array = v.p
+		for j in P.size() - 1:
+			var d: float = p.distance_to(Geometry2D.get_closest_point_to_segment(p, P[j], P[j + 1])) - v.w * .5
+			var dentro: bool = d < 0.0 and melhor < 0.0 # sobrepostas: vale a que e desenhada por cima
+			if (v.sf < r.tipo or (v.sf == r.tipo and d < melhor)) if dentro else d < melhor: melhor = d; r.tipo = v.sf; r.via = v.cl; r.urbano = v.fl & 4 != 0
+	r.dist = melhor
+	if melhor > .7:
+		var o := clampi(roundi(p.y / ST), 0, N) * (N + 1) + clampi(roundi(p.x / ST), 0, N); var c: Color = b.cores[o]
+		r.tipo = LAMA if c.b > .5 else ROCHA if c.g > .5 else AREIA if c.a > .5 else FORA; r.via = -1
+	return r
+
+# ------------------------------------------------------------------ streaming
+func atualizar(g: Vector2, urgente := false) -> void:
+	var c := chave(g)
+	if c != alvo_chave:
+		alvo_chave = c
+		for k in blocos.keys():
+			if maxi(absi(k.x - c.x), absi(k.y - c.y)) > raio + 1: _soltar(k)
+			else: _detalhe(k)
+	var falta := []
+	for dx in range(-raio, raio + 1):
+		for dz in range(-raio, raio + 1):
+			var k := c + Vector2i(dx, dz)
+			if indice.has(k) and not blocos.has(k) and not pedidos.has(k): falta.append(k)
+	falta.sort_custom(func(a, b): return (Vector2(a) + Vector2(.5, .5)).distance_squared_to(g / CS) < (Vector2(b) + Vector2(.5, .5)).distance_squared_to(g / CS))
+	while falta.size() and pedidos.size() < (8 if urgente else 3):
+		var k: Vector2i = falta.pop_front(); pedidos[k] = WorkerThreadPool.add_task(_montar.bind(k))
+	for vez in (6 if urgente else 1):
+		trava.lock(); var r = prontos.pop_front() if prontos.size() else null; trava.unlock()
+		if not r: break
+		WorkerThreadPool.wait_for_task_completion(pedidos[r.k]); pedidos.erase(r.k)
+		if maxi(absi(r.k.x - c.x), absi(r.k.y - c.y)) <= raio + 1: _instalar(r)
+	_longe(g)
+
+func pronto_em(g: Vector2) -> bool:
+	var c := chave(g)
+	for dx in range(-1, 2):
+		for dz in range(-1, 2):
+			if indice.has(c + Vector2i(dx, dz)) and not blocos.has(c + Vector2i(dx, dz)): return false
+	return true
+func tudo_pronto() -> bool:
+	for dx in range(-raio, raio + 1):
+		for dz in range(-raio, raio + 1):
+			if indice.has(alvo_chave + Vector2i(dx, dz)) and not blocos.has(alvo_chave + Vector2i(dx, dz)): return false
+	return longe_task < 0 and no_longe.mesh != null
+
+func recentrar(g: Vector2) -> void:
+	var c := chave(g)
+	if maxi(absi(c.x - origem.x), absi(c.y - origem.y)) < 5: return
+	var d := Vector3(origem.x - c.x, 0, origem.y - c.y) * CS; origem = c
+	for k in blocos: blocos[k].no.position = Vector3(k.x - origem.x, 0, k.y - origem.y) * CS; blocos[k].no.reset_physics_interpolation()
+	for m in marcos: m[0].position = local(m[1], m[2]); m[0].reset_physics_interpolation()
+	if no_longe.mesh: no_longe.position = local(longe_centro); no_longe.reset_physics_interpolation()
+	for b in corpos: b.position.y = -900
+	_ret(); origem_mudou.emit(d)
+
+func _ret() -> void:
+	var a := local(Vector2(alvo_chave - Vector2i(raio, raio)) * CS); var b := local(Vector2(alvo_chave + Vector2i(raio + 1, raio + 1)) * CS)
+	# so recorta o relevo distante onde os blocos ja chegaram
+	var x0 := alvo_chave.x; var x1 := x0; var z0 := alvo_chave.y; var z1 := z0; var ok := true
+	var cheio := func(i0: int, j0: int, i1: int, j1: int) -> bool:
+		for i in range(i0, i1 + 1):
+			for j in range(j0, j1 + 1):
+				if not blocos.has(Vector2i(i, j)): return false
+		return true
+	while ok:
+		ok = false
+		if x0 > alvo_chave.x - raio and cheio.call(x0 - 1, z0, x0 - 1, z1): x0 -= 1; ok = true
+		if x1 < alvo_chave.x + raio and cheio.call(x1 + 1, z0, x1 + 1, z1): x1 += 1; ok = true
+		if z0 > alvo_chave.y - raio and cheio.call(x0, z0 - 1, x1, z0 - 1): z0 -= 1; ok = true
+		if z1 < alvo_chave.y + raio and cheio.call(x0, z1 + 1, x1, z1 + 1): z1 += 1; ok = true
+	if not blocos.has(alvo_chave): RenderingServer.global_shader_parameter_set("perto_ret", Vector4.ZERO); return
+	a = local(Vector2(x0, z0) * CS); b = local(Vector2(x1 + 1, z1 + 1) * CS)
+	RenderingServer.global_shader_parameter_set("perto_ret", Vector4(a.x + 40, a.z + 40, b.x - 40, b.z - 40))
+
+func _soltar(k: Vector2i) -> void:
+	for v in blocos[k].vias:
+		for e in 2: 
+			var q := _ponta(Vector2(k) * CS + v.p[0 if e == 0 else v.p.size() - 1])
+			if nos_pontas.has(q):
+				nos_pontas[q] = nos_pontas[q].filter(func(t): return t[0] != k)
+				if nos_pontas[q].is_empty(): nos_pontas.erase(q)
+	blocos[k].no.queue_free(); blocos.erase(k)
+static func _ponta(g: Vector2) -> Vector2i: return Vector2i(roundi(g.x), roundi(g.y))
+func ligacoes(g: Vector2) -> Array:
+	var r := []; var q := _ponta(g)
+	for dx in range(-1, 2):
+		for dz in range(-1, 2): r.append_array(nos_pontas.get(q + Vector2i(dx, dz), []))
+	return r
+
+func _detalhe(k: Vector2i) -> void:
+	var d := maxi(absi(k.x - alvo_chave.x), absi(k.y - alvo_chave.y)); var b: Dictionary = blocos[k]
+	for m in b.casas: m[0].mesh = malhas[m[1]][0 if d <= 1 else 1]
+	for n in b.finos: n.visible = d <= 1
+	for n in b.sombra: n.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_ON if d <= 1 else GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	if d <= 1 and not b.has("corpo"):
+		var s := ConcavePolygonShape3D.new(); s.set_faces(b.faces); s.backface_collision = true; var c := CollisionShape3D.new(); c.shape = s; var sb := StaticBody3D.new(); sb.collision_layer = 1; sb.collision_mask = 0; sb.add_child(c); b.no.add_child(sb); b.corpo = sb
+	elif d > 1 and b.has("corpo"): b.corpo.queue_free(); b.erase("corpo")
+
+func _instalar(r: Dictionary) -> void:
+	var no := Node3D.new(); no.position = Vector3(r.k.x - origem.x, 0, r.k.y - origem.y) * CS; r.no = no; r.finos = []; r.sombra = []
+	var t := MeshInstance3D.new(); t.mesh = r.malha; no.add_child(t)
+	t.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	if r.pistas:
+		var p := MeshInstance3D.new(); p.mesh = r.pistas; p.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF; no.add_child(p)
+	var casas := []
+	for e in r.mms:
+		var mi := MultiMeshInstance3D.new(); mi.multimesh = e.mm; mi.custom_aabb = r.caixa; no.add_child(mi)
+		if e.nome.begins_with("casa"): casas.append([e.mm, e.nome]); r.sombra.append(mi)
+		elif e.nome in ["cerca", "moita", "boi", "bode", "cavalo"]: r.finos.append(mi); mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_ON if e.nome in ["boi", "bode", "cavalo"] else GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		elif e.nome == "luz": mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		else: r.sombra.append(mi)
+	r.casas = casas; blocos[r.k] = r; add_child(no)
+	for i in r.vias.size():
+		var P: PackedVector2Array = r.vias[i].p
+		for e in 2:
+			var q := _ponta(Vector2(r.k) * CS + P[0 if e == 0 else P.size() - 1])
+			if not nos_pontas.has(q): nos_pontas[q] = []
+			nos_pontas[q].append([r.k, i, e])
+	_detalhe(r.k); _ret()
+
+# ------------------------------------------------------------------ montagem (fora da thread principal)
+func _montar(k: Vector2i) -> void:
+	var e: Array = indice[k]; var d := bin.slice(e[0], e[0] + e[1]).decompress(e[2], FileAccess.COMPRESSION_DEFLATE)
+	var nb := d.decode_u16(0); var nr := d.decode_u16(2); var nt := d.decode_u16(4); var nf := d.decode_u16(6); var na := d.decode_u16(8); var nl := d.decode_u16(10)
+	var o := 12; var M := N + 1; var H := PackedFloat32Array(); H.resize(M * M); var hmin := 1e9; var hmax := -1e9
+	for i in M * M: H[i] = d.decode_u16(o + i * 2) / 50.0 - 20.0; hmin = minf(hmin, H[i]); hmax = maxf(hmax, H[i])
+	o += M * M * 2
+	var V := PackedVector3Array(); var NN := PackedVector3Array(); var C := PackedColorArray(); var U := PackedVector2Array(); V.resize(M * M); NN.resize(M * M); C.resize(M * M); U.resize(M * M)
+	for j in M:
+		for i in M:
+			var q := j * M + i; V[q] = Vector3(i * ST, H[q], j * ST)
+			var x0 := H[q - 1] if i > 0 else H[q] * 2 - H[q + 1]; var x1 := H[q + 1] if i < N else H[q] * 2 - H[q - 1]; var z0 := H[q - M] if j > 0 else H[q] * 2 - H[q + M]; var z1 := H[q + M] if j < N else H[q] * 2 - H[q - M]
+			NN[q] = Vector3(x0 - x1, 2 * ST, z0 - z1).normalized(); var m := o + q * 5
+			C[q] = Color(d[m] / 255.0, d[m + 1] / 255.0, d[m + 2] / 255.0, d[m + 3] / 255.0); U[q] = Vector2(d[m + 4] / 255.0, 0)
+	o += M * M * 5
+	var I := PackedInt32Array(); var F := PackedVector3Array(); I.resize(N * N * 6); F.resize(N * N * 6); var w := 0
+	for j in N:
+		for i in N:
+			var a := j * M + i
+			for q: int in [a, a + 1, a + M, a + 1, a + M + 1, a + M]: I[w] = q; F[w] = V[q]; w += 1
+	var ar := []; ar.resize(Mesh.ARRAY_MAX); ar[Mesh.ARRAY_VERTEX] = V; ar[Mesh.ARRAY_NORMAL] = NN; ar[Mesh.ARRAY_COLOR] = C; ar[Mesh.ARRAY_TEX_UV2] = U; ar[Mesh.ARRAY_INDEX] = I
+	var malha := ArrayMesh.new(); malha.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, ar); malha.surface_set_material(0, mats.terreno)
+	var r := {k = k, H = H, malha = malha, faces = F, cores = C, mms = [], caixa = AABB(Vector3(-10, hmin - 5, -10), Vector3(CS + 20, hmax - hmin + 110, CS + 20))}
+	var sc := CS / 65535.0
+	# construcoes
+	var lst := [[], [], [], [], [], []]; var cx := PackedFloat32Array(); cx.resize(nb * 7)
+	for i in nb:
+		var p := o + i * 14; var x := d.decode_u16(p) * sc; var z := d.decode_u16(p + 2) * sc; var a := d.decode_u16(p + 4) * ANG; var lw := d.decode_u16(p + 6) * .01; var dp := d.decode_u16(p + 8) * .01; var ht := d.decode_u16(p + 10) * .01; var ts := d.decode_u16(p + 12)
+		var s := sin(a); var c := cos(a); var y := 1e9
+		for sx: float in [-.5, .5]:
+			for sz: float in [-.5, .5]: y = minf(y, h_bloco(H, x + c * sx * lw + s * sz * dp, z - s * sx * lw + c * sz * dp))
+		y = maxf(y, h_bloco(H, x, z) - 1.2) + .05
+		lst[ts & 255].append_array([c, 0.0, s, x, 0.0, 1.0, 0.0, y, -s, 0.0, c, z, lw, dp, ht, (ts >> 8) + .5])
+		var q := i * 7; cx[q] = x; cx[q + 1] = z; cx[q + 2] = a; cx[q + 3] = lw; cx[q + 4] = dp; cx[q + 5] = ht; cx[q + 6] = y
+	o += nb * 14; r.caixas = cx
+	for t in 6: _mm(r, "casa%d" % t, malhas["casa%d" % t][1], lst[t])
+	# vegetacao
+	var NT := ["carnauba", "catingueira", "mandacaru", "juazeiro", "coqueiro", "moita"]; var lt := [[], [], [], [], [], []]; var duros := PackedVector2Array()
+	for i in nt:
+		var p := o + i * 6; var ts := d.decode_u16(p + 4); var t := ts & 255; var sd := (ts >> 8) / 255.0
+		if fracao_mato < 1.0 and fmod(sd * 97.0, 1.0) > fracao_mato: continue
+		var x := d.decode_u16(p) * sc; var z := d.decode_u16(p + 2) * sc; var a := sd * 40.0; var e2 := (.75 + .55 * fmod(sd * 13.7, 1.0)) * (1.5 if t == 5 else 1.0); var c := cos(a) * e2; var s := sin(a) * e2; var g := .8 + .4 * fmod(sd * 7.3, 1.0)
+		lt[t].append_array([c, 0.0, s, x, 0.0, e2, 0.0, h_bloco(H, x, z) - .08, -s, 0.0, c, z, g, g * (.92 + .16 * fmod(sd * 31.0, 1.0)), g, sd])
+		if t != 5: duros.append(Vector2(x, z))
+	o += nt * 6; r.duros = duros
+	for t in 6: _mm(r, NT[t], malhas[NT[t]], lt[t])
+	var ce := []
+	for i in nf:
+		var p := o + i * 8; var x := d.decode_u16(p) * sc; var z := d.decode_u16(p + 2) * sc; var a := d.decode_u16(p + 4) * ANG; var e2 := d.decode_u16(p + 6) * .01 / 4.0; var s := sin(a); var c := cos(a)
+		var y0 := h_bloco(H, x - s * 2, z - c * 2); var y1 := h_bloco(H, x + s * 2, z + c * 2)
+		ce.append_array([c, 0.0, s * e2, x, 0.0, 1.0, (y1 - y0) / 4.0 * e2, (y0 + y1) * .5, -s, 0.0, c * e2, z, 1.0, 1.0, 1.0, 0.0])
+	o += nf * 8; _mm(r, "cerca", malhas.cerca, ce)
+	var bi := [[], [], []]; var pal := [[Color(.86, .83, .78), Color(.52, .30, .17), Color(.22, .17, .14), Color(.80, .72, .60)], [Color(.85, .82, .76), Color(.55, .38, .24), Color(.25, .2, .17), Color(.7, .6, .48)], [Color(.42, .22, .11), Color(.28, .15, .09), Color(.62, .55, .48), Color(.5, .3, .14)]]
+	for i in na:
+		var p := o + i * 8; var x := d.decode_u16(p) * sc; var z := d.decode_u16(p + 2) * sc; var a := d.decode_u16(p + 4) * ANG; var ts := d.decode_u16(p + 6); var t := ts & 255; var sd := ts >> 8; var s := sin(a); var c := cos(a); var g: Color = pal[t][sd & 3].srgb_to_linear()
+		bi[t].append_array([c, 0.0, s, x, 0.0, 1.0, 0.0, h_bloco(H, x, z), -s, 0.0, c, z, g.r, g.g, g.b, sd / 255.0])
+	o += na * 8
+	for t in 3: _mm(r, ["boi", "bode", "cavalo"][t], malhas[["boi", "bode", "cavalo"][t]], bi[t])
+	var po := []; var lu := []; r.postes = PackedVector3Array()
+	for i in nl:
+		var p := o + i * 6; var x := d.decode_u16(p) * sc; var z := d.decode_u16(p + 2) * sc; var a := d.decode_u16(p + 4) * ANG; var y := h_bloco(H, x, z); var s := sin(a); var c := cos(a)
+		# o braco do poste (+y no Blender) vira -z no Godot: gira 180
+		po.append_array([-c, 0.0, -s, x, 0.0, 1.0, 0.0, y, s, 0.0, -c, z, 1.0, 1.0, 1.0, 0.0]); lu.append_array([1.0, 0.0, 0.0, x + s * 3, 0.0, 1.0, 0.0, h_bloco(H, clampf(x + s * 3, 0, CS), clampf(z + c * 3, 0, CS)) + .12, 0.0, 0.0, 1.0, z + c * 3, 1.0, 1.0, 1.0, 0.0])
+		duros.append(Vector2(x, z)); r.postes.append(Vector3(x + s * 1.7, y + 7.2, z + c * 1.7))
+	r.duros = duros
+	o += nl * 6; _mm(r, "poste", malhas.poste, po); _mm(r, "luz", malhas.luz, lu)
+	# ruas
+	var S := [_novo(), _novo(), _novo(), _novo()]; r.vias = []
+	for i in nr:
+		var v := {cl = d[o], sf = d[o + 1], fl = d[o + 2], w = d[o + 3] * .1}; var n := d.decode_u16(o + 4); o += 6; var P := PackedVector2Array(); P.resize(n); var bb := Rect2()
+		for j in n: P[j] = Vector2(d.decode_u16(o + j * 4) * sc, d.decode_u16(o + j * 4 + 2) * sc); bb = Rect2(P[j], Vector2.ZERO) if j == 0 else bb.expand(P[j])
+		o += n * 4; v.p = P; v.caixa = bb.grow(v.w * .5 + 3); r.vias.append(v)
+		if v.fl & 4 and v.sf != TERRA and v.cl < 6: _fita(S[3], H, P, v.w * .5 + 2.3, v)
+		_fita(S[v.sf], H, P, v.w * .5, v)
+	r.pistas = null
+	for t: int in [3, 2, 1, 0]:
+		if S[t].v.size() == 0: continue
+		var A := []; A.resize(Mesh.ARRAY_MAX); A[Mesh.ARRAY_VERTEX] = S[t].v; A[Mesh.ARRAY_TEX_UV] = S[t].u; A[Mesh.ARRAY_COLOR] = S[t].c; A[Mesh.ARRAY_INDEX] = S[t].i
+		if r.pistas == null: r.pistas = ArrayMesh.new()
+		r.pistas.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, A); r.pistas.surface_set_material(r.pistas.get_surface_count() - 1, mats.pista[t])
+	trava.lock(); prontos.append(r); trava.unlock()
+
+func _novo() -> Dictionary: return {v = PackedVector3Array(), u = PackedVector2Array(), c = PackedColorArray(), i = PackedInt32Array()}
+func _mm(r: Dictionary, nome: String, mesh: Mesh, l: Array) -> void:
+	if l.is_empty(): return
+	var m := MultiMesh.new(); m.transform_format = MultiMesh.TRANSFORM_3D; m.use_custom_data = true; m.mesh = mesh; m.instance_count = l.size() / 16; m.buffer = PackedFloat32Array(l); r.mms.append({nome = nome, mm = m})
+
+func _fita(S: Dictionary, H: PackedFloat32Array, P: PackedVector2Array, hw: float, v: Dictionary) -> void:
+	var Q := PackedVector2Array()
+	for j in P.size() - 1:
+		var n := maxi(1, ceili(P[j].distance_to(P[j + 1]) / 8.0))
+		for q in n: Q.append(P[j].lerp(P[j + 1], float(q) / n))
+	Q.append(P[P.size() - 1])
+	var c := Color(hw / 20.0, v.cl / 8.0, 1.0 if v.fl & 1 else 0.0, 1.0); var b: int = S.v.size(); var s := 0.0; var n := Q.size(); var cols := [-1.0, -.5, 0.0, .5, 1.0] if hw > 2.8 else [-1.0, 0.0, 1.0]; var K := cols.size()
+	for j in n:
+		var t0 := (Q[j] - Q[j - 1]).normalized() if j > 0 else (Q[1] - Q[0]).normalized(); var t1 := (Q[j + 1] - Q[j]).normalized() if j < n - 1 else t0; var t := (t0 + t1).normalized()
+		if t == Vector2.ZERO: t = t1
+		var m := Vector2(-t.y, t.x) * minf(1.0 / maxf(t.dot(t1), .3), 1.8)
+		if j: s += Q[j].distance_to(Q[j - 1])
+		for x: float in cols: var p := Q[j] + m * hw * x; S.v.append(Vector3(p.x, h_bloco(H, p.x, p.y) + .04, p.y)); S.u.append(Vector2(hw * x, s)); S.c.append(c)
+		if j:
+			for q in K - 1: var a := b + (j - 1) * K + q; S.i.append_array([a, a + K, a + 1, a + 1, a + K, a + K + 1])
+	# pontas redondas para fechar os cruzamentos
+	c.a = 0.0
+	for e in 2:
+		var p0 := Q[0 if e == 0 else n - 1]; var b0: int = S.v.size(); S.v.append(Vector3(p0.x, h_bloco(H, p0.x, p0.y) + .035, p0.y)); S.u.append(Vector2.ZERO); S.c.append(c)
+		for q in 12: var p := p0 + Vector2.from_angle(q * TAU / 12) * hw; S.v.append(Vector3(p.x, h_bloco(H, p.x, p.y) + .035, p.y)); S.u.append(Vector2(hw, 0)); S.c.append(c); S.i.append_array([b0, b0 + 1 + q, b0 + 1 + (q + 1) % 12])
+
+# ------------------------------------------------------------------ relevo distante
+func _longe(g: Vector2) -> void:
+	if longe_novo != null and longe_task >= 0:
+		WorkerThreadPool.wait_for_task_completion(longe_task); longe_task = -1; no_longe.mesh = longe_novo[0]; longe_centro = longe_novo[1]; no_longe.position = local(longe_centro); no_longe.reset_physics_interpolation(); longe_novo = null
+	elif longe_task < 0 and g.distance_to(longe_centro) > 900.0: longe_task = WorkerThreadPool.add_task(_montar_longe.bind(Vector2(snappedf(g.x, 90), snappedf(g.y, 90))))
+func _montar_longe(c: Vector2) -> void:
+	var M := 141; var V := PackedVector3Array(); var NN := PackedVector3Array(); var C := PackedColorArray(); var I := PackedInt32Array(); V.resize(M * M); NN.resize(M * M); C.resize(M * M)
+	for j in M:
+		for i in M:
+			var x := (i - 70) * 90.0; var z := (j - 70) * 90.0; var gx := c.x + x; var gz := c.y + z; var y := h_longe(gx, gz); var n := Vector3(h_longe(gx - 90, gz) - h_longe(gx + 90, gz), 180, h_longe(gx, gz - 90) - h_longe(gx, gz + 90)).normalized(); var q := j * M + i
+			V[q] = Vector3(x, y, z); NN[q] = n; C[q] = Color(fposmod(sin(gx * .0013) * cos(gz * .0017) * 3.0, 1.0), smoothstep(.965, .90, n.y), 1.0 if y < -2.0 else 0.0)
+	for j in M - 1:
+		for i in M - 1: var a := j * M + i; I.append_array([a, a + 1, a + M, a + 1, a + M + 1, a + M])
+	var ar := []; ar.resize(Mesh.ARRAY_MAX); ar[Mesh.ARRAY_VERTEX] = V; ar[Mesh.ARRAY_NORMAL] = NN; ar[Mesh.ARRAY_COLOR] = C; ar[Mesh.ARRAY_INDEX] = I
+	var m := ArrayMesh.new(); m.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, ar); m.surface_set_material(0, mats.longe); longe_novo = [m, c]
+
+# ------------------------------------------------------------------ colisores perto do carro
+func colisores(g: Vector2, dt: float) -> void:
+	_col_t -= dt
+	if _col_t > 0: return
+	_col_t = .15; var ach := []; var c := chave(g)
+	for dx in range(-1, 2):
+		for dz in range(-1, 2):
+			var k := c + Vector2i(dx, dz); var b = blocos.get(k)
+			if not b: continue
+			var p := g - Vector2(k) * CS
+			if p.x < -70 or p.y < -70 or p.x > CS + 70 or p.y > CS + 70: continue
+			var X: PackedFloat32Array = b.caixas
+			for i in range(0, X.size(), 7):
+				var ex := absf(X[i] - p.x); var ez := absf(X[i + 1] - p.y); var rr := (X[i + 3] + X[i + 4]) * .5
+				if ex < 35 + rr and ez < 35 + rr: ach.append([ex * ex + ez * ez - rr * rr, k, X[i], X[i + 1], X[i + 2], X[i + 3], X[i + 5], X[i + 4], X[i + 6]])
+			for v: Vector2 in b.duros:
+				if absf(v.x - p.x) < 22 and absf(v.y - p.y) < 22: ach.append([v.distance_squared_to(p), k, v.x, v.y, 0.0, .34, 5.0, .34, h_bloco(b.H, v.x, v.y)])
+	ach.sort_custom(func(a, b): return a[0] < b[0])
+	for i in corpos.size():
+		var b: StaticBody3D = corpos[i]
+		if i < ach.size():
+			var a: Array = ach[i]; var s: BoxShape3D = b.get_child(0).shape; s.size = Vector3(a[5], a[6] + 2, a[7]); b.transform = Transform3D(Basis(Vector3.UP, a[4]), local(Vector2(a[1]) * CS + Vector2(a[2], a[3]), a[8] + a[6] * .5 - 1))
+		elif b.position.y > -800: b.position.y = -900 - i * 5
+
+func postes_perto(g: Vector2, n: int) -> Array:
+	var l := []; var c := chave(g)
+	for dx in range(-1, 2):
+		for dz in range(-1, 2):
+			var k := c + Vector2i(dx, dz); var b = blocos.get(k)
+			if b:
+				for p: Vector3 in b.postes: var q := Vector2(p.x, p.z) + Vector2(k) * CS; var e := q.distance_squared_to(g); if e < 8100: l.append([e, local(q, p.y)])
+	l.sort_custom(func(a, b): return a[0] < b[0]); return l.slice(0, n)
+## (km percorrido, distancia ate a rota, posicao, direcao)
+func na_rota(g: Vector2) -> Array:
+	var m := 1e18; var r := [0.0, 0.0, rota[0], Vector2.DOWN]
+	for i in rota.size() - 1:
+		var q := Geometry2D.get_closest_point_to_segment(g, rota[i], rota[i + 1]); var e := q.distance_squared_to(g)
+		if e < m: m = e; r = [rota_km[i] + rota[i].distance_to(q) / 1000.0, 0.0, q, (rota[i + 1] - rota[i]).normalized()]
+	r[1] = sqrt(m); return r
+func _exit_tree() -> void:
+	for k in pedidos: WorkerThreadPool.wait_for_task_completion(pedidos[k])
+	if longe_task >= 0: WorkerThreadPool.wait_for_task_completion(longe_task)

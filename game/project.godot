@@ -1,0 +1,47 @@
+config_version=5
+
+[application]
+config/name="Estilo NFS Ceará"
+run/main_scene="res://principal.tscn"
+config/features=PackedStringArray("4.7", "Mobile")
+boot_splash/bg_color=Color(0.03, 0.04, 0.06, 1)
+boot_splash/show_image=false
+config/icon="res://icone.png"
+config/quit_on_go_back=false
+
+[audio]
+driver/driver="Default"
+
+[display]
+window/size/viewport_width=1600
+window/size/viewport_height=720
+window/stretch/mode="canvas_items"
+window/stretch/aspect="expand"
+window/handheld/orientation=4
+
+[input_devices]
+pointing/emulate_touch_from_mouse=true
+
+[physics]
+3d/physics_engine="Jolt Physics"
+common/physics_interpolation=true
+common/physics_ticks_per_second=60
+
+[rendering]
+renderer/rendering_method="mobile"
+textures/vram_compression/import_etc2_astc=true
+lights_and_shadows/directional_shadow/size.mobile=2048
+lights_and_shadows/directional_shadow/soft_shadow_filter_quality.mobile=1
+anti_aliasing/quality/msaa_3d=1
+textures/default_filters/anisotropic_filtering_level=3
+occlusion_culling/use_occlusion_culling=false
+
+[shader_globals]
+noite={
+"type": "float",
+"value": 0.0
+}
+perto_ret={
+"type": "vec4",
+"value": Vector4(0, 0, 0, 0)
+}

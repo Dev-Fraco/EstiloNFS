@@ -1,0 +1,31 @@
+shader_type spatial;
+uniform sampler2D tex : source_color, repeat_enable, filter_linear_mipmap_anisotropic;
+uniform sampler2D nor : hint_normal, repeat_enable, filter_linear_mipmap;
+uniform int tipo=0;      // 0 asfalto 1 calcamento 2 terra 3 calcada
+uniform float camada=1.; // ordem de sobreposicao
+varying vec2 p; 
+void vertex(){
+	p=VERTEX.xz; NORMAL=vec3(0,1,0); TANGENT=vec3(1,0,0); BINORMAL=vec3(0,0,1);
+	vec3 v=(MODELVIEW_MATRIX*vec4(VERTEX,1.)).xyz; float d=length(v); v*=1.-min((.03+.035*camada+d*.0032*(1.+camada*.35))/max(d,.5),.2);
+	POSITION=PROJECTION_MATRIX*vec4(v,1.); 
+}
+float h2(vec2 q){ return fract(sin(dot(q,vec2(127.1,311.7)))*43758.5453); }
+float vn(vec2 q){ vec2 i=floor(q),f=fract(q); f=f*f*(3.-2.*f); return mix(mix(h2(i),h2(i+vec2(1,0)),f.x),mix(h2(i+vec2(0,1)),h2(i+vec2(1,1)),f.x),f.y); }
+void fragment(){
+	// UV=(distancia ao eixo em m, metros ao longo) COLOR: r=meia largura/20 g=classe/8 b=mao unica a=marcacao
+	float hw=COLOR.r*20., a=UV.x, s=UV.y; float n=vn(p/3.), e=hw-abs(a); vec3 c; float r=.9;
+	if(tipo==0){
+		c=texture(tex,p/4.).rgb*mix(.62,.85,vn(p/16.)); float w=abs(abs(a)-hw*.5); c*=1.-.14*smoothstep(.9,.2,abs(w-.75)); r=.82;
+		c=mix(c,vec3(.30,.23,.16),smoothstep(.55,.0,e-n*.35)*.55);
+		if(COLOR.a>.5){
+			float aa=fwidth(a)+.001, cl=COLOR.g*8.; float dash=step(fract(s/12.),.36), gasto=mix(.45,1.,vn(p*1.7));
+			if(cl<4.6){ if(COLOR.b<.5){ float l=cl<3.6?dash:step(fract(s/8.),.3); c=mix(c,vec3(.75,.52,.06),smoothstep(.075+aa,.075,abs(a))*l*gasto); }
+				else if(hw>3.4) c=mix(c,vec3(.75),smoothstep(.07+aa,.07,abs(a))*dash*gasto); }
+			if(cl<2.6) c=mix(c,vec3(.75),smoothstep(.07+aa,.07,abs(e-.45))*gasto);
+		}
+	} else if(tipo==1){ c=texture(tex,p/2.).rgb*vec3(.72,.66,.60)*mix(.75,1.05,vn(p/16.)); c=mix(c,vec3(.36,.25,.16),smoothstep(.5,.9,vn(p/2.3))*.4+smoothstep(.6,.0,e)*.5); r=.88; }
+	else if(tipo==2){ if(e<n*.9+.05) discard; c=texture(tex,p/8.).rgb*vec3(1.75,1.55,1.35); float t=smoothstep(.55,.15,abs(abs(a)-.85)); c=mix(c*mix(.85,1.12,n),c*1.25+vec3(.04,.03,.01),t); c=mix(c,vec3(.30,.26,.12),smoothstep(.4,.0,abs(a))*n*.5); r=1.; }
+	else { c=texture(tex,p/4.).rgb*1.1; vec2 g=abs(fract(p/1.)-.5); c*=1.-.18*smoothstep(.47,.5,max(g.x,g.y)); float k=abs(a)-hw+2.4; c=mix(c,vec3(.62),smoothstep(.22,.16,abs(k-.1))); r=.95; }
+	NORMAL_MAP=texture(nor,p/(tipo==2?8.:tipo==1?2.:4.)).rgb; NORMAL_MAP_DEPTH=tipo==1?1.3:(tipo==3?0.:.6);
+	ALBEDO=c; ROUGHNESS=r; SPECULAR=.35;
+}
