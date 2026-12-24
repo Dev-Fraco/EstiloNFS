@@ -25,7 +25,7 @@ Controles no PC: setas ou WASD, Espaço (freio de mão), Shift (nitro), C (câme
 ## Estrutura
 - `game/scripts/` — `mundo.gd` (mapa em blocos de 512 m), `marcos.gd` (barragem, Galinha, placas), `carro.gd` (física), `trafego.gd`, `hud.gd`, `principal.gd` (céu, câmera, menu), `teste.gd` (fotos e piloto automático).
 - `game/data/mundo.bin` — mapa pronto, gerado pelas ferramentas.
-- `tools/` — geradores em Python: `baixar_overture.py`, `gerar_mundo.py`, `modelos.py` (Blender/bpy), `sons.py`, `baixar_texturas.py`.
+- `tools/` — geradores em Python: `baixar_overture.py`, `gerar_mundo.py`, `modelos.py` (Blender/bpy), `sons.py`, `baixar_texturas.py`, `atlas.py` (portas, janelas e folhagem), `importar.py` (compressão e mipmaps; rode após trocar texturas).
 
 ## Limites conhecidos
 - Viadutos e pontes ficam no nível do chão.

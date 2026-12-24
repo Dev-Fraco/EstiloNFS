@@ -79,9 +79,13 @@ def car(name,C):
     (y0,z0),(y1,z1),(y2,z2),(y3,z3)=G; wb=W-.075; wt=W*C.get('roofw',.74)
     def quadgrid(): pass
     def P(y,z,wd): return [(-wd,y,z),(wd,y,z)]
-    v=[(-wb,y0,z0),(wb,y0,z0),(-wt,y1,z1),(wt,y1,z1),(-wt,y2,z2),(wt,y2,z2),(-wb,y3,z3),(wb,y3,z3)]
-    cab=obj('Cab',v,[(0,1,3,2),(2,3,5,4),(4,5,7,6),(0,2,4,6),(1,7,5,3)],[glass],smooth=False)
-    parts.append(cab)
+    vb,vt=wb-.03,wt-.03; v=[(-vb,y0,z0),(vb,y0,z0),(-vt,y1,z1),(vt,y1,z1),(-vt,y2,z2),(vt,y2,z2),(-vb,y3,z3),(vb,y3,z3)]
+    cab=obj('Cab',v,[(2,3,5,4),(0,2,4,6),(1,7,5,3)],[glass],smooth=False); parts.append(cab)
+    for (ya,za,wa),(yb,zb,wb2),dr in(((y0,z0,wb-.045),(y1,z1,wt-.045),-1),((y3,z3,wb-.045),(y2,z2,wt-.045),1)): # para-brisa e vigia curvos
+        gv=[];nu,nv=11,6
+        for i in range(nv):
+            for j in range(nu): t=i/(nv-1);x=j/(nu-1)*2-1; bw=(1-x*x); gv.append((x*(wa+(wb2-wa)*t),ya+(yb-ya)*t+dr*(.10*bw*(1-t*.6)+.03*math.sin(math.pi*t)),za+(zb-za)*t+.02*bw*t+.02*math.sin(math.pi*t)))
+        parts.append(obj('vd',gv,[((i*nu+j,i*nu+j+1,(i+1)*nu+j+1,(i+1)*nu+j) if dr<0 else (i*nu+j+1,i*nu+j,(i+1)*nu+j,(i+1)*nu+j+1)) for i in range(nv-1) for j in range(nu-1)],[glass]))
     def bar(a,b_,wa,ta,m,off=.006):  # viga chata entre dois pontos
         a,b_=Vector(a),Vector(b_); d=(b_-a); L=d.length; d.normalize(); o=boxo('bar',(0,0,0),(wa,ta,L),m,.008); q=d.to_track_quat('Z','X'); o.data.transform(Matrix.Translation((a+b_)/2)@q.to_matrix().to_4x4()); return o
     for s in(-1,1):
@@ -114,8 +118,33 @@ def car(name,C):
         if tl[0]=='round':
             for q in range(tl[1]): parts.append(cyl('t',(s*(wf-.13-q*.2),-Lh-.008,zr-.15),.085-.014*q,.05,'Y',tail,20))
         else: parts.append(boxo('t',(s*(wf-tl[1]/2-.02),-Lh-.006,zr-.05-tl[2]/2-.03),(tl[1],.06,tl[2]),tail,.012))
-        parts.append(cyl('esc',(s*.42,-Lh-.02,C['clear']+.03),.035,.18,'Y',chrome,12)) if s>0 or C.get('dual') else None
+        parts.append(cyl('esc',(s*.42,-Lh+.05,C['clear']+.045),.028,.20,'Y',black,12)) if s>0 or C.get('dual') else None
     parts.append(boxo('placaF',(0,Lh+.118,C['clear']+.18),(.40,.012,.12),plate)); parts.append(boxo('placaT',(0,-Lh-.03 if tl[0]!='round' else -Lh-.02,zr-.30),(.40,.02,.12),plate))
+    # traseira e capo: vincos, moldura dos vidros, gomos das lanternas, friso, emblema
+    zb=C['clear']+.27; zt=zr-.035; yy=-Lh-.012
+    if tl[0]!='round':
+        parts.append(boxo('painel',(0,yy+.004,zr-.08-tl[2]/2),(2*(wf-tl[1]-.05),.016,tl[2]),black,.004))
+        for s in(-1,1):
+            x=s*(wf-tl[1]/2-.02); z=zr-.08-tl[2]/2
+            parts.append(boxo('mold',(x,-Lh+.004,z),(tl[1]+.025,.06,tl[2]+.025),black,.008))
+            for k in range(1,3): parts.append(boxo('gomo',(x,-Lh-.037,z-tl[2]/2+tl[2]*k/3),(tl[1]-.01,.006,.008),black))
+            parts.append(boxo('re',(x-s*tl[1]*.36,-Lh-.036,z),(tl[1]*.2,.008,tl[2]*.28),plate,.002)); parts.append(boxo('pis',(x+s*tl[1]*.37,-Lh-.036,z+tl[2]*.34),(tl[1]*.2,.008,tl[2]*.26),seta,.002))
+    else: parts.append(boxo('painel',(0,yy+.004,zr-.15),(2*wf-.12,.014,.22),black,.02))
+    parts.append(boxo('emb',(0,-Lh-.022,zr-.10),(.16,.01,.022),chrome,.003)); parts.append(boxo('fr',(0,-Lh-.058,C['clear']+.20),(wf*2-.02,.012,.022),chrome,.004)); parts.append(boxo('ff',(0,Lh+.058,C['clear']+.20),(wf*2-.02,.012,.022),chrome,.004))
+    for x in(-.16,-.10,-.05,.02,.07,.12,.17): parts.append(boxo('letra',(x,-Lh-.045,zr-.30),(.026,.012,.062),black))
+    for (ya,za,wa),(yb,zb2,wb2),dr in(((y0,z0,wb),(y1,z1,wt),-1),((y3,z3,wb),(y2,z2,wt),1)):   # borracha preta seguindo a curva do vidro
+        def pt(x,t): bw=1-x*x; w_=wa+(wb2-wa)*t-.045; return Vector((x*w_,ya+(yb-ya)*t+dr*(.10*bw*(1-t*.6)+.03*math.sin(math.pi*t)+.006),za+(zb2-za)*t+.02*bw*t+.02*math.sin(math.pi*t)+.004))
+        vs=[];fs=[]
+        for t0,t1 in((0.,.07),(.93,1.)):
+            for k in range(12): x=k/11*2-1; i=len(vs); vs+=[pt(x,t0),pt(x,t1)]; fs+=[(i,i+2,i+3,i+1) if dr<0 else (i+1,i+3,i+2,i)] if k<11 else []
+        for x0,x1 in((-1,-.95),(.95,1)):
+            for k in range(7): i=len(vs); vs+=[pt(x0,k/6),pt(x1,k/6)]; fs+=[(i,i+1,i+3,i+2) if dr<0 else (i+2,i+3,i+1,i)] if k<6 else []
+        parts.append(obj('borr',vs,fs,[black]))
+    def vinco(pts,e=.007):
+        for a_,b_ in zip(pts,pts[1:]): parts.append(bar(a_,b_,e,e,black))
+    dk=lambda y: interp(C['deck'],y)+.010
+    if y0-(-Lh)>.35: vinco([(-wf*.80,y0-.12,dk(y0-.12)),(-wf*.80,-Lh+.06,dk(-Lh+.06))]); vinco([(wf*.80,y0-.12,dk(y0-.12)),(wf*.80,-Lh+.06,dk(-Lh+.06))])
+    for s in(-1,1): vinco([(s*wf*.86,y,dk(y)) for y in np.linspace(y3+.14,Lh-.10,6)])
     if C.get('wing'):
         zz=zr+C['wing']; parts.append(boxo('asa',(0,-Lh+.16,zz),(wf*2-.02,.26,.03),paint,.012,)); 
         for s in(-1,1): parts.append(boxo('asaL',(s*(wf-.12),-Lh+.18,zz-C['wing']/2),(.03,.18,C['wing']),paint,.005))
@@ -224,12 +253,12 @@ def blob(P,F,C,c,r,col,rg,sq=.7):
     for v in bm.verts: k=rg.uniform(.8,1.2); P.append((c[0]+v.co.x*r*k,c[1]+v.co.y*r*k,c[2]+v.co.z*r*k*sq)); s=.65+.35*(v.co.z*.5+.5); C.append(tuple(x*s for x in col))
     for f in bm.faces: F.append(tuple(i0+v.index for v in f.verts))
     bm.free()
-def folhas(P,F,C,rg,n,c,r,sz,col):
+def folhas(P,F,C,rg,n,c,r,sz,col,qd=(0,.5)):
     """cartoes quadrados com UV; devolve {indice_vertice:(u,v)}"""
     U={}
     for k in range(n):
         d=rg.normal(0,1,3); d/=np.linalg.norm(d); p=np.array(c)+d*np.array(r)*rg.uniform(.55,1.); a=rg.normal(0,1,3); a/=np.linalg.norm(a); b=np.cross(a,d); b/=np.linalg.norm(b)+1e-9; a=np.cross(d,b); a=a+d*rg.normal(0,.4); s=sz*rg.uniform(.75,1.2); i=len(P); g=rg.uniform(.75,1.15)*(.7+.3*(d[2]*.5+.5))
-        for q,(u,v) in enumerate(((0,0),(1,0),(1,1),(0,1))): P.append(tuple(p+a*s*(u*2-1)+b*s*(v*2-1))); C.append(tuple(x*g for x in col)); U[i+q]=(u,v)
+        for q,(u,v) in enumerate(((0,0),(1,0),(1,1),(0,1))): P.append(tuple(p+a*s*(u*2-1)+b*s*(v*2-1))); C.append(tuple(x*g for x in col)); U[i+q]=(qd[0]+u*.5,qd[1]+v*.5)
         F.append((i,i+1,i+2,i+3))
     return U
 def plantas():
@@ -254,7 +283,7 @@ def plantas():
     tube(P,F,C,[(0,0,0),(.1,0,.7),(.0,.1,1.2)],[.10,.08,.06],(.40,.36,.32))
     for k in range(9):
         a=k*2.4; r=rg.uniform(1.0,1.8); t=(r*math.cos(a),r*math.sin(a),rg.uniform(2.0,3.3)); m_=(t[0]*.5,t[1]*.5,1.9); tube(P,F,C,[(0,.05,1.0),m_,t],[.05,.03,.01],(.44,.40,.36),3)
-    U=folhas(P,F,C,rg,26,(0,0,2.5),(1.5,1.5,.8),.62,(.44,.44,.20)); save('catingueira',P,F,C,U)
+    U=folhas(P,F,C,rg,40,(0,0,2.55),(1.6,1.6,.9),.80,(1,1,1),(.5,.5)); save('catingueira',P,F,C,U)
     P,F,C=[],[],[]  # mandacaru
     G_=(.20,.36,.18); tube(P,F,C,[(0,0,0),(0,0,1.2),(0,0,3.6),(0,0,3.75)],[.13,.14,.12,.03],G_,7)
     for k in range(5):
@@ -263,10 +292,13 @@ def plantas():
     P,F,C=[],[],[]  # juazeiro: tronco + cartoes com textura de folhas
     tube(P,F,C,[(0,0,0),(.05,0,1.2),(0,.1,2.6)],[.22,.17,.13],(.33,.27,.22),6)
     for k in range(4): a=k*1.7; tube(P,F,C,[(0,0,1.9),(.8*math.cos(a),.8*math.sin(a),2.9)],[.10,.05],(.33,.27,.22),4)
-    U=folhas(P,F,C,rg,64,(0,0,3.35),(1.9,1.9,1.15),.95,(.24,.40,.13)); save('juazeiro',P,F,C,U)
-    P,F,C=[],[],[]  # moita seca
-    for k in range(26): a=rg.uniform(0,6.28); r=rg.uniform(.25,.75); b=(rg.normal(0,.12),rg.normal(0,.12),0); g=rg.uniform(.75,1.2); leafcard(P,F,C,b,(r*math.cos(a),r*math.sin(a),rg.uniform(.35,1.0)),.07,((.55,.45,.24) if k%3 else (.36,.38,.16)) if g>0 else 0,0,2)
-    save('moita',P,F,C)
+    U=folhas(P,F,C,rg,85,(0,0,3.45),(2.0,2.0,1.25),1.0,(1,1,1)); save('juazeiro',P,F,C,U)
+    P,F,C=[],[],[]  # moita: ramos secos e capim alto cruzados
+    U=folhas(P,F,C,rg,9,(0,0,.38),(.45,.45,.3),.55,(.9,.9,.85),(.5,.5))
+    for k in range(4):
+        a=k*math.pi/4; i=len(P); w_=.62; F.append((i,i+1,i+2,i+3))
+        for q,(u,v) in enumerate(((0,0),(1,0),(1,1),(0,1))): P.append(((u*2-1)*w_*math.cos(a),(u*2-1)*w_*math.sin(a),v*1.15-.03)); C.append((.9,.9,.9)); U[i+q]=(u*.5,v*.5)
+    save('moita',P,F,C,U)
     P,F,C=[],[],[]  # cerca 4 m ao longo de y, estacas tortas + 3 arames
     for y in(-2,-.7,.7): tube(P,F,C,[(0,y,-.3),(rg.normal(0,.04),y+rg.normal(0,.04),1.35)],[.055,.045],(.34,.29,.24),5)
     for z in(.4,.75,1.1): 
@@ -285,7 +317,7 @@ def galinha():
     from scipy import ndimage as ndi
     J=json.load(open(OUT+'../data/mapa.json'))['galinha']; c=np.array(J['pos']); hd=np.array(J['cabeca'])-c; rb=np.array(J['rabo'])-c
     ax=hd-rb; ax=ax/np.linalg.norm(ax); s=np.array([-ax[1],ax[0]]); print('cabeca a',np.linalg.norm(hd),'m, rabo a',np.linalg.norm(rb),'m')
-    st=3.; X,Y,Z=np.mgrid[-200:200:st,-150:150:st,-70:125:st]   # X = ao longo da galinha (cabeca +), Z sobre a cota base
+    st=2.; X,Y,Z=np.mgrid[-200:200:st,-150:150:st,-70:125:st]   # X = ao longo da galinha (cabeca +), Z sobre a cota base
     def ell(cx,cy,cz,rx,ry,rz,rot=0):
         x=X-cx;z=Z-cz; x,z=x*math.cos(rot)+z*math.sin(rot),-x*math.sin(rot)+z*math.cos(rot); q=np.sqrt((x/rx)**2+((Y-cy)/ry)**2+(z/rz)**2); return (q-1)*min(rx,ry,rz)
     def su(a,b,k): h=np.clip(.5+.5*(b-a)/k,0,1); return b*(1-h)+a*h-k*h*(1-h)
@@ -300,11 +332,14 @@ def galinha():
     f=su(f,ell(80,0,112*k,13,4.5,8*k),3)            # crista
     f=su(f,ell(-72,0,72*k,46,20,17*k,-.95),9)       # rabo erguido
     f=su(f,ell(-96,0,102*k,20,11,10*k,-1.05),6)
-    rg=np.random.default_rng(3); n=sum(a*(lambda q:q/q.std())(ndi.gaussian_filter(rg.standard_normal(X.shape),(s1,s1,s2))) for a,s1,s2 in((2.2,8,8),(1.2,3,3),(1.2,1.6,7)))
-    v,fa,_,_=measure.marching_cubes(f+n*np.clip((Z+75)/60,.3,1),0.); v=v*st+[-200,-150,-70]
+    rg=np.random.default_rng(3); n=sum(a*(lambda q:q/q.std())(ndi.gaussian_filter(rg.standard_normal(X.shape),(s1,s1,s2))) for a,s1,s2 in((2.4,12,12),(1.5,5,5),(1.0,2.2,2.2),(1.3,2.2,11),(1.0,9,1.1)))
+    F=f+n*np.clip((Z+75)/60,.3,1); v,fa,_,_=measure.marching_cubes(F,0.); FS=ndi.gaussian_filter(np.minimum(F,14),4); v=v*st+[-200,-150,-70]
     reset(); W=np.column_stack([v[:,0]*ax[0]+v[:,1]*s[0],-(v[:,0]*ax[1]+v[:,1]*s[1]),v[:,2]])   # blender y = -z do jogo
-    o=obj('Galinha',W,[tuple(int(i) for i in t) for t in fa],[mat('Rocha',(.5,.45,.4),.95)]); d=o.modifiers.new('d','DECIMATE'); d.ratio=min(1,16000/len(fa)); apply(o)
-    bm=bmesh.new(); bm.from_mesh(o.data); bmesh.ops.recalc_face_normals(bm,faces=bm.faces); bm.to_mesh(o.data); bm.free(); z=[v.co.z for v in o.data.vertices]; print('altura malha',min(z),max(z)); export('galinha')
+    o=obj('Galinha',W,[tuple(int(i) for i in t) for t in fa],[mat('Rocha',(.5,.45,.4),.95)]); d=o.modifiers.new('d','DECIMATE'); d.ratio=min(1,46000/len(fa)); apply(o)
+    bm=bmesh.new(); bm.from_mesh(o.data); bmesh.ops.recalc_face_normals(bm,faces=bm.faces); bm.to_mesh(o.data); bm.free(); ca=o.data.color_attributes.new('Col','FLOAT_COLOR','POINT')
+    for v in o.data.vertices: # oclusao: distancia media ate a rocha em volta
+        g=(v.co.x*ax[0]-v.co.y*ax[1],v.co.x*s[0]-v.co.y*s[1],v.co.z); q=[int(np.clip((g[i]+(200,150,70)[i])/st,0,X.shape[i]-1)) for i in range(3)]; a=float(np.clip(.55+FS[tuple(q)]*.16,0,1)); ca.data[v.index].color=(a,a,a,1)
+    o.data.color_attributes.active_color=ca; z=[v.co.z for v in o.data.vertices]; print('altura malha',min(z),max(z)); export('galinha')
 if __name__=='__main__':
     w=sys.argv[1:] or ['carros','bichos','galinha']; os.makedirs(OUT,exist_ok=True)
     if 'carros' in w: json.dump({k:car(k,C) for k,C in CARS.items()},open(OUT+'carros.json','w')); heavy()

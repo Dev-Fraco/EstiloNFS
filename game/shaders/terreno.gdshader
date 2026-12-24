@@ -1,29 +1,28 @@
 shader_type spatial;
-render_mode diffuse_burley, specular_schlick_ggx;
-uniform sampler2D t_sertao : source_color, repeat_enable, filter_linear_mipmap;
+render_mode specular_schlick_ggx;
+#include "res://shaders/granito.gdshaderinc"
+uniform sampler2D t_sertao : source_color, repeat_enable, filter_linear_mipmap_anisotropic;
+uniform sampler2D n_sertao : repeat_enable, filter_linear_mipmap;
+uniform sampler2D t_pedrisco : source_color, repeat_enable, filter_linear_mipmap;
 uniform sampler2D t_urbano : source_color, repeat_enable, filter_linear_mipmap;
-uniform sampler2D t_rocha : source_color, repeat_enable, filter_linear_mipmap;
-uniform sampler2D t_lama : source_color, repeat_enable, filter_linear_mipmap;
+uniform sampler2D t_lama : source_color, repeat_enable, filter_linear_mipmap_anisotropic;
+uniform sampler2D n_lama : repeat_enable, filter_linear_mipmap;
 uniform sampler2D t_areia : source_color, repeat_enable, filter_linear_mipmap;
-varying vec3 lp; varying float agua;
-void vertex(){ lp=VERTEX; agua=UV2.x; }
-float h2(vec2 p){ return fract(sin(dot(p,vec2(127.1,311.7)))*43758.5453); }
-float vn(vec2 p){ vec2 i=floor(p),f=fract(p); f=f*f*(3.-2.*f); return mix(mix(h2(i),h2(i+vec2(1,0)),f.x),mix(h2(i+vec2(0,1)),h2(i+vec2(1,1)),f.x),f.y); }
+varying vec3 lp; varying vec3 on; varying float agua;
+void vertex(){ lp=VERTEX; on=NORMAL; agua=UV2.x; }
 void fragment(){
-	vec2 p=lp.xz; vec3 c;
-	float n=vn(p/32.)*.6+vn(p/8.)*.4;
-	vec3 s=texture(t_sertao,p/8.).rgb;
-	// capim seco e verde ralo da caatinga por cima do barro
-	vec3 capim=mix(vec3(.30,.245,.125),vec3(.16,.19,.08),smoothstep(.4,.75,vn(p/64.+7.)));
-	c=mix(mix(s,vec3(dot(s,vec3(.33))),.18)*vec3(.86,.72,.60),capim*(.55+s.g*1.3),smoothstep(.25,.7,n)*.75);
-	float r=.95;
-	if(COLOR.r>.01) c=mix(c,mix(texture(t_urbano,p/4.).rgb*vec3(1.05,1.02,1.),mix(s,vec3(dot(s,vec3(.33))),.35)*.95,smoothstep(.45,.8,n)*.6),COLOR.r);
-	if(COLOR.a>.01) c=mix(c,texture(t_areia,p/8.).rgb*1.25,COLOR.a);
-	if(COLOR.b>.01){ vec3 l=mix(texture(t_lama,p/4.).rgb,texture(t_lama,p/32.).rgb,.4)*mix(.72,1.08,vn(p/32.+3.)); l=mix(l,vec3(dot(l,vec3(.33))),.35)*.82; c=mix(c,l*vec3(1.08,1.02,.95),COLOR.b); }
-	if(COLOR.g>.02){
-		vec3 a=texture(t_rocha,p/16.).rgb, b=texture(t_rocha,vec2(p.x+p.y,lp.y)/16.).rgb;
-		vec3 q=mix(a,b,.5); float g=dot(q,vec3(.33)); q=mix(q,vec3(g),.72)*1.45;
-		q*=mix(1.,.55,smoothstep(.55,.85,vn(vec2((p.x+p.y)/5.,lp.y/60.)))); c=mix(c,q,smoothstep(.1,.6,COLOR.g+n*.25-.1)); }
-	if(agua>.3){ float a=smoothstep(.3,.7,agua); vec2 w=p*.35+TIME*.4; NORMAL=normalize(NORMAL+(VIEW_MATRIX*vec4((vn(w)-.5)*.12,0.,(vn(w.yx+9.)-.5)*.12,0.)).xyz*a); c=mix(c,vec3(.03,.11,.14),a); r=mix(r,.08,a); SPECULAR=.6; }
-	ALBEDO=c; ROUGHNESS=r;
+	vec2 p=lp.xz; vec3 c; vec2 d=vec2(0.); float r=.95; float n=fbm(p/13.), g=vn(p/64.)*.6+vn(p/24.+7.)*.4;
+	vec2 q=vec2(p.x*.8-p.y*.6,p.x*.6+p.y*.8);
+	vec3 s1=texture(t_sertao,p/4.).rgb, s2=texture(t_sertao,q/11.).rgb, pd=texture(t_pedrisco,p/4.).rgb*mix(.8,1.2,texture(t_pedrisco,q/19.).g*2.);
+	vec3 s=mix(s1,s2,.42); s*=mix(.8,1.15,n); s=mix(s*vec3(.86,.74,.58),s*vec3(.66,.70,.40),smoothstep(.42,.68,g)); // capim seco -> verde ralo
+	c=mix(s,pd*vec3(1.30,1.10,.92)*1.15,smoothstep(.50,.80,n*.6+vn(p/3.)*.4)*.75); d=(texture(n_sertao,p/4.).rg*2.-1.)*.7;
+	if(COLOR.r>.01){ vec3 u=mix(pd*vec3(1.25,1.08,.95),texture(t_areia,p/4.).rgb*.75,.45)*mix(.8,1.1,n); c=mix(c,u,COLOR.r*.9); }
+	if(COLOR.a>.01) c=mix(c,texture(t_areia,p/8.).rgb*1.15,COLOR.a);
+	if(COLOR.b>.01){ // leito seco: placas rachadas em duas escalas, mais claro na borda, capim no meio
+		vec3 l=texture(t_lama,p/3.).rgb; vec3 l2=texture(t_lama,q/14.).rgb; float lu=dot(l,vec3(.33))*mix(.55,1.3,smoothstep(.25,.75,dot(l2,vec3(.33))));
+		vec3 m=mix(vec3(.68,.57,.45),vec3(.58,.50,.41),smoothstep(.35,.65,fbm(p/90.)))*lu*1.75; float v=smoothstep(.52,.66,fbm(p/46.+4.))*.75; m=mix(m,s*vec3(.70,.86,.52),v); c=mix(c,m,COLOR.b); d=mix(d,(texture(n_lama,p/3.).rg*2.-1.)*1.3*(1.-v),COLOR.b); }
+	vec3 N=normalize(on+vec3(d.x,0.,-d.y));
+	if(COLOR.g>.02){ vec3 rn; vec3 k=granito(lp,normalize(on),rn); float a=smoothstep(.12,.42,COLOR.g+(n-.5)*.5); c=mix(c,k,a); N=normalize(mix(N,rn,a)); r=.9; }
+	if(agua>.3){ float a=smoothstep(.3,.7,agua); vec2 w=p*.35+TIME*.4; N=normalize(mix(N,vec3((vn(w)-.5)*.10,1.,(vn(w.yx+9.)-.5)*.10),a)); c=mix(c,vec3(.03,.09,.10),a); r=mix(r,.05,a); }
+	NORMAL=normalize((VIEW_MATRIX*vec4(N,0.)).xyz); ALBEDO=c; ROUGHNESS=r; SPECULAR=mix(.2,.6,step(.5,agua));
 }

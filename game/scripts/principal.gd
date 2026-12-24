@@ -1,14 +1,14 @@
 extends Node3D
 ## Cena principal: ceu, dia/noite, camera, menu e ligacao entre os sistemas.
 var mundo: Mundo; var carro: Carro; var trafego: Trafego; var hud: Hud; var menu: Control
-var sol: DirectionalLight3D; var amb: Environment; var ceu: ProceduralSkyMaterial; var cam: Camera3D; var postes: Array = []
+var sol: DirectionalLight3D; var amb: Environment; var ceu: ShaderMaterial; var alvo_esc := 1.0; var lento := 0.0; var rapido := 0.0; var cam: Camera3D; var postes: Array = []
 var hora := 16.0; var noite := 0.0; var modo_cam := 0; var jogando := false; var carregando := true; var destino := []; var girar := 0.6; var _ti := 0.0; var fora_t := 0.0; var ultimo := []
-var ids: Array = Carro.FICHAS.keys(); var sel := 0; var cores := [Color(.75, .03, .03), Color(.02, .10, .45), Color(.9, .55, .02), Color(.02, .02, .025), Color(.85, .85, .85), Color(.03, .35, .12), Color(.35, .03, .45)]; var cor := 0; var lugar := 0; var qual := 2; var passa := true
+var ids: Array = Carro.FICHAS.keys(); var sel := 0; var cores := [Color(.75, .03, .03), Color(.02, .10, .45), Color(.9, .55, .02), Color(.02, .02, .025), Color(.85, .85, .85), Color(.03, .35, .12), Color(.35, .03, .45)]; var cor := 0; var lugar := 0; var qual := 1; var passa := true
 var rotulos := {}; var tela: Label; var sombra_cfg := [0, 90, 160]
 const SALVO := "user://opcoes.json"
 func _ready() -> void:
 	Engine.max_fps = 60; _abrir()
-	amb = Environment.new(); ceu = ProceduralSkyMaterial.new(); var s := Sky.new(); s.sky_material = ceu; s.process_mode = Sky.PROCESS_MODE_INCREMENTAL; s.radiance_size = Sky.RADIANCE_SIZE_128; amb.background_mode = Environment.BG_SKY; amb.sky = s; amb.ambient_light_source = Environment.AMBIENT_SOURCE_COLOR; amb.ambient_light_sky_contribution = .35; amb.tonemap_mode = Environment.TONE_MAPPER_FILMIC; amb.fog_enabled = true; amb.fog_mode = Environment.FOG_MODE_EXPONENTIAL; amb.fog_density = .00016; amb.fog_sky_affect = .12; amb.glow_enabled = true; amb.glow_intensity = .5; amb.glow_bloom = .02; amb.glow_hdr_threshold = 1.1
+	amb = Environment.new(); ceu = ShaderMaterial.new(); ceu.shader = load("res://shaders/ceu.gdshader"); var s := Sky.new(); s.sky_material = ceu; s.process_mode = Sky.PROCESS_MODE_INCREMENTAL; s.radiance_size = Sky.RADIANCE_SIZE_128; amb.background_mode = Environment.BG_SKY; amb.sky = s; amb.ambient_light_source = Environment.AMBIENT_SOURCE_COLOR; amb.ambient_light_sky_contribution = .5; amb.tonemap_mode = Environment.TONE_MAPPER_AGX; amb.tonemap_exposure = 1.18; amb.adjustment_enabled = true; amb.adjustment_saturation = 1.22; amb.adjustment_contrast = 1.06; amb.fog_enabled = true; amb.fog_mode = Environment.FOG_MODE_EXPONENTIAL; amb.fog_density = .00016; amb.fog_sky_affect = .12; amb.glow_enabled = true; amb.glow_intensity = .5; amb.glow_bloom = .02; amb.glow_hdr_threshold = 1.1
 	var we := WorldEnvironment.new(); we.environment = amb; add_child(we)
 	sol = DirectionalLight3D.new(); sol.shadow_enabled = true; sol.directional_shadow_mode = DirectionalLight3D.SHADOW_PARALLEL_2_SPLITS; sol.shadow_bias = .06; sol.shadow_normal_bias = 1.6; add_child(sol)
 	cam = Camera3D.new(); cam.far = 9000; cam.near = .15; cam.physics_interpolation_mode = Node.PHYSICS_INTERPOLATION_MODE_OFF; add_child(cam)
@@ -20,11 +20,13 @@ func _ready() -> void:
 func _abrir() -> void:
 	if FileAccess.file_exists(SALVO):
 		var d = JSON.parse_string(FileAccess.get_file_as_string(SALVO))
-		if d is Dictionary: sel = clampi(d.get("carro", 0), 0, ids.size() - 1); cor = clampi(d.get("cor", 0), 0, cores.size() - 1); qual = clampi(d.get("qual", 2), 0, 2); hora = d.get("hora", 16.0); lugar = clampi(d.get("lugar", 0), 0, 10)
+		if d is Dictionary: sel = clampi(d.get("carro", 0), 0, ids.size() - 1); cor = clampi(d.get("cor", 0), 0, cores.size() - 1); qual = clampi(d.get("qual", 1), 0, 2); hora = d.get("hora", 16.0); lugar = clampi(d.get("lugar", 0), 0, 10)
 func _salvar() -> void: var f := FileAccess.open(SALVO, FileAccess.WRITE); if f: f.store_string(JSON.stringify({carro = sel, cor = cor, qual = qual, hora = hora, lugar = lugar}))
 func _qualidade() -> void:
 	mundo.raio = [1, 2, 3][qual]; mundo.fracao_mato = [.4, .75, 1.0][qual]; trafego.limite = [12, 20, 28][qual]; get_viewport().scaling_3d_scale = [.65, .82, 1.0][qual]; get_viewport().msaa_3d = Viewport.MSAA_DISABLED if qual == 0 else Viewport.MSAA_2X; sol.shadow_enabled = qual > 0; sol.directional_shadow_max_distance = sombra_cfg[qual]; amb.glow_enabled = qual > 0; mundo.alvo_chave = Vector2i(99999, 99999)
-	for e in mundo.mats.pista: pass
+	alvo_esc = get_viewport().scaling_3d_scale; mundo.capim_raio = [0, 2, 3][qual]; mundo.capim_dens = [0.0, .7, 1.0][qual]
+	for k in mundo.capim: mundo.capim[k].queue_free()
+	mundo.capim.clear()
 func _trocar() -> void: carro.montar(ids[sel], cores[cor]); carro.luzes(noite); carro.tocar(jogando)
 func ir(i: int) -> void:
 	lugar = i; destino = mundo.mapa.pontos[i][1]; carregando = true; carro.freeze = true; trafego.limpar(); var g := Vector2(destino[0], destino[1]); mundo.recentrar(g); carro.global_position = mundo.local(g, mundo.h_longe(g.x, g.y) + 3); mundo.alvo_chave = Vector2i(99999, 99999)
@@ -65,6 +67,11 @@ func _process(dt: float) -> void:
 		if mundo.pronto_em(Vector2(destino[0], destino[1])) and mundo.blocos.has(Mundo.chave(Vector2(destino[0], destino[1]))) and mundo.blocos[Mundo.chave(Vector2(destino[0], destino[1]))].has("corpo") and get_tree().get_frame() % 3 == 0:
 			carregando = false; tela.visible = false; carro.colocar(Vector2(destino[0], destino[1]) + Vector2(-cos(destino[2]), sin(destino[2])) * 2.0, destino[2]); carro.position.y -= .3; carro.freeze = not jogando
 	if passa and jogando: hora = fmod(hora + dt / 45.0, 24.0)
+	# resolucao automatica: segura a fluidez sem o jogador mexer em nada
+	if jogando and not carregando:
+		var fps := Engine.get_frames_per_second(); var v := get_viewport(); lento = lento + dt if fps < 38 else 0.0; rapido = rapido + dt if fps > 55 else 0.0
+		if lento > 2.0 and v.scaling_3d_scale > .55: v.scaling_3d_scale -= .08; lento = 0.0
+		elif rapido > 6.0 and v.scaling_3d_scale < alvo_esc: v.scaling_3d_scale = minf(v.scaling_3d_scale + .05, alvo_esc); rapido = 0.0
 	_ti -= dt
 	if _ti < 0: _ti = .25; _luz(); _info(g)
 	_camera(dt)
@@ -78,10 +85,11 @@ func _info(g: Vector2) -> void:
 func _luz() -> void:
 	var el := sin((hora - 6.0) / 12.0 * PI); noite = smoothstep(.14, -.10, el); var p := smoothstep(.55, .02, el) * (1 - noite); RenderingServer.global_shader_parameter_set("noite", noite)
 	var az := deg_to_rad(80 - (hora - 6) / 12.0 * 140)
-	if el > -.06: sol.rotation = Vector3(-maxf(asin(clampf(el, .05, 1)), .06), az, 0); sol.light_energy = 1.55 * smoothstep(-.06, .30, el) ; sol.light_color = Color(1, .96, .88).lerp(Color(1, .55, .25), p)
+	if el > -.06: sol.rotation = Vector3(-maxf(asin(clampf(el, .05, 1)), .06), az, 0); sol.light_energy = 2.0 * smoothstep(-.06, .30, el) ; sol.light_color = Color(1, .96, .88).lerp(Color(1, .55, .25), p)
 	else: sol.rotation = Vector3(-.9, .6, 0); sol.light_energy = .10; sol.light_color = Color(.55, .68, 1)
-	ceu.sky_top_color = Color(.12, .32, .68).lerp(Color(.16, .22, .45), p).lerp(Color(.006, .010, .028), noite); ceu.sky_horizon_color = Color(.62, .74, .86).lerp(Color(.95, .55, .28), p).lerp(Color(.035, .038, .065), noite); ceu.ground_horizon_color = ceu.sky_horizon_color; ceu.ground_bottom_color = Color(.25, .22, .18).lerp(Color(.01, .01, .015), noite); ceu.sun_angle_max = 12; ceu.sky_energy_multiplier = 1.0
-	amb.ambient_light_color = Color(.86, .84, .80).lerp(Color(.85, .66, .56), p).lerp(Color(.20, .24, .38), noite); amb.ambient_light_energy = lerpf(lerpf(.62, .5, p), .55, noite); amb.fog_light_color = Color(.66, .74, .82).lerp(Color(.85, .55, .35), p).lerp(Color(.02, .024, .045), noite); amb.fog_light_energy = 1.0; amb.fog_density = .00013
+	var bx := Color(.60, .73, .88).lerp(Color(.95, .56, .30), p).lerp(Color(.085, .080, .115), noite)
+	for e: Array in [["alto", Color(.085, .25, .60).lerp(Color(.13, .17, .42), p).lerp(Color(.014, .022, .060), noite)], ["baixo", bx], ["sol_cor", sol.light_color], ["sol_dir", sol.global_basis.z], ["noite", noite], ["tempo", Time.get_ticks_msec() / 1000.0]]: ceu.set_shader_parameter(e[0], e[1])
+	amb.ambient_light_color = Color(.80, .84, .92).lerp(Color(.85, .66, .56), p).lerp(Color(.36, .42, .62), noite); amb.ambient_light_energy = lerpf(lerpf(.60, .5, p), .95, noite); amb.fog_light_color = Color(.66, .74, .82).lerp(Color(.85, .55, .35), p).lerp(Color(.045, .048, .075), noite); amb.fog_light_energy = 1.0; amb.fog_density = .00013
 	carro.luzes(noite); trafego.luzes(noite)
 	var l := mundo.postes_perto(mundo.global2d(carro.global_position), 5) if noite > .05 else []
 	for i in 5: postes[i].visible = i < l.size(); if i < l.size(): postes[i].position = l[i][1]; postes[i].light_energy = noite * 2.0

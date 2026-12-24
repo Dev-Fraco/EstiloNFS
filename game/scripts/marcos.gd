@@ -15,32 +15,32 @@ static func _barragem(m: Mundo) -> void:
 	var st := SurfaceTool.new(); st.begin(Mesh.PRIMITIVE_TRIANGLES); var n := A.size(); var alt := func(t: float) -> float: return 3.0 + 18.5 * (1.0 - pow(absf(t * 2 - 1), 2.2))
 	# perfil: (raio relativo, altura relativa ao topo). Interior do arco/exterior em rampa de alvenaria
 	var perf := func(t: float) -> Array:
-		var h: float = alt.call(t); var b: float = 2.0 + h * .55; return [Vector2(-2.6, -h), Vector2(-2.0, -1.0), Vector2(-2.0, 0), Vector2(-1.6, 0), Vector2(1.6, 0), Vector2(2.0, 0), Vector2(2.0, -1.0), Vector2(b, -h)]
+		var h: float = alt.call(t); var b: float = 2.0 + h * .55; return [Vector2(-2.6, -h), Vector2(-2.0, -.75), Vector2(-2.3, -.45), Vector2(-2.3, 0), Vector2(2.3, 0), Vector2(2.3, -.45), Vector2(2.0, -.75), Vector2(b, -h)]
 	for i in n - 1:
 		var P0 := Vector2(A[i][0], A[i][1]); var P1 := Vector2(A[i + 1][0], A[i + 1][1]); var d0 := (P0 - cen).normalized(); var d1 := (P1 - cen).normalized(); var p0: Array = perf.call(float(i) / (n - 1)); var p1: Array = perf.call(float(i + 1) / (n - 1)); var u0 := i * 7.03; var u1 := (i + 1) * 7.03; var vv := 0.0
 		for q in p0.size() - 1:
 			var a: Vector2 = p0[q]; var b: Vector2 = p0[q + 1]; var c: Vector2 = p1[q]; var e: Vector2 = p1[q + 1]
 			var pt := func(P: Vector2, d: Vector2, s: Vector2) -> Vector3: var w := P + d * s.x - g0; return Vector3(w.x, s.y, w.y)
 			var va: Vector3 = pt.call(P0, d0, a); var vb: Vector3 = pt.call(P0, d0, b); var vc: Vector3 = pt.call(P1, d1, c); var ve: Vector3 = pt.call(P1, d1, e); var l0 := a.distance_to(b); var nn := (vb - va).cross(vc - va).normalized()
-			if nn.dot(Vector3(d0.x * (-1 if q < 2 else 1 if q > 4 else 0), 1 if q >= 2 and q <= 4 else 0.0, d0.y * (-1 if q < 2 else 1 if q > 4 else 0))) < 0: nn = -nn
+			if nn.dot(Vector3(d0.x * (-1 if q < 3 else 1 if q > 3 else 0), 1 if q == 3 else 0.0, d0.y * (-1 if q < 3 else 1 if q > 3 else 0))) < 0: nn = -nn
 			for t: Array in [[va, u0, vv], [vb, u0, vv + l0], [vc, u1, vv], [vb, u0, vv + l0], [ve, u1, vv + l0], [vc, u1, vv]]: st.set_normal(nn); st.set_uv(Vector2(t[1], t[2])); st.add_vertex(t[0])
 			vv += l0
 	st.generate_tangents(); var malha := st.commit(); malha.surface_set_material(0, m.mats.pedra)
 	var no := MeshInstance3D.new(); no.mesh = malha; var sb := StaticBody3D.new(); var cs := CollisionShape3D.new(); var sh := malha.create_trimesh_shape(); sh.backface_collision = true; cs.shape = sh; sb.add_child(cs); no.add_child(sb)
 	# parapeito: pilares de pedra e grade de ferro dos dois lados
-	var pil := BoxMesh.new(); pil.size = Vector3(.45, 1.25, .45); pil.material = m.mats.pedra; var fe := StandardMaterial3D.new(); fe.albedo_color = Color(.10, .12, .12); fe.metallic = .7; fe.roughness = .5
+	var pil := BoxMesh.new(); pil.size = Vector3(.45, 1.25, .45); var pm := StandardMaterial3D.new(); pm.albedo_texture = m._tx("concreto_cor.jpg"); pm.normal_enabled = true; pm.normal_texture = m._tx("concreto_nor.jpg"); pm.uv1_triplanar = true; pm.uv1_scale = Vector3(.6, .6, .6); pm.albedo_color = Color(1.0, .95, .86); pil.material = pm; var cap := BoxMesh.new(); cap.size = Vector3(.62, .14, .62); cap.material = pm; var tc: Array[Transform3D] = []; var fe := StandardMaterial3D.new(); fe.albedo_color = Color(.10, .12, .12); fe.metallic = .7; fe.roughness = .5
 	var barra := BoxMesh.new(); barra.size = Vector3(1, .06, .06); barra.material = fe; var bal := BoxMesh.new(); bal.size = Vector3(.035, .9, .035); bal.material = fe
 	var tp: Array[Transform3D] = []; var tb: Array[Transform3D] = []; var tl: Array[Transform3D] = []
 	for lado: float in [-1.8, 1.8]:
 		var ant := Vector3.INF; var np := 104
 		for i in np + 1:
-			var f := float(i) / np * (n - 1); var i0 := mini(int(f), n - 2); var P := Vector2(A[i0][0], A[i0][1]).lerp(Vector2(A[i0 + 1][0], A[i0 + 1][1]), f - i0); var d := (P - cen).normalized(); var w := P + d * lado - g0; var v := Vector3(w.x, 0, w.y); var bs := Basis(Vector3.UP, atan2(d.x, d.y)); tp.append(Transform3D(bs, v + Vector3(0, .6, 0)))
+			var f := float(i) / np * (n - 1); var i0 := mini(int(f), n - 2); var P := Vector2(A[i0][0], A[i0][1]).lerp(Vector2(A[i0 + 1][0], A[i0 + 1][1]), f - i0); var d := (P - cen).normalized(); var w := P + d * lado - g0; var v := Vector3(w.x, 0, w.y); var bs := Basis(Vector3.UP, atan2(d.x, d.y)); tp.append(Transform3D(bs, v + Vector3(0, .6, 0))); tc.append(Transform3D(bs, v + Vector3(0, 1.28, 0)))
 			if ant != Vector3.INF:
 				var mid := (ant + v) * .5; var L := ant.distance_to(v)
 				for y: float in [.2, 1.05]: tb.append(Transform3D(bs * Basis.from_scale(Vector3(L, 1, 1)), mid + Vector3(0, y, 0)))
 				for q in range(1, 13): tl.append(Transform3D(bs, ant.lerp(v, q / 13.0) + Vector3(0, .62, 0)))
 			ant = v
-	for e: Array in [[pil, tp], [barra, tb], [bal, tl]]:
+	for e: Array in [[pil, tp], [cap, tc], [barra, tb], [bal, tl]]:
 		var mm := MultiMesh.new(); mm.transform_format = MultiMesh.TRANSFORM_3D; mm.mesh = e[0]; mm.instance_count = e[1].size()
 		var bf := PackedFloat32Array()
 		for t: Transform3D in e[1]: bf.append_array([t.basis.x.x, t.basis.y.x, t.basis.z.x, t.origin.x, t.basis.x.y, t.basis.y.y, t.basis.z.y, t.origin.y, t.basis.x.z, t.basis.y.z, t.basis.z.z, t.origin.z])

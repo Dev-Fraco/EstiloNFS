@@ -1,12 +1,12 @@
 shader_type spatial;
-global uniform vec4 perto_ret; global uniform float noite;
-uniform sampler2D t_rocha : source_color, repeat_enable, filter_linear_mipmap;
-varying vec3 w;
-void vertex(){ w=(MODEL_MATRIX*vec4(VERTEX,1.)).xyz; vec2 c=(perto_ret.xy+perto_ret.zw)*.5; vec2 d=max(perto_ret.xy-w.xz,w.xz-perto_ret.zw); float k=max(d.x,d.y); VERTEX.y-=mix(9.,0.,smoothstep(0.,700.,k)); }
+#include "res://shaders/granito.gdshaderinc"
+global uniform vec4 perto_ret;
+varying vec3 w; varying vec3 on; varying vec3 lp;
+void vertex(){ lp=VERTEX; on=NORMAL; w=(MODEL_MATRIX*vec4(VERTEX,1.)).xyz; vec2 d=max(perto_ret.xy-w.xz,w.xz-perto_ret.zw); VERTEX.y-=mix(9.,0.,smoothstep(0.,700.,max(d.x,d.y))); }
 void fragment(){
 	if(w.x>perto_ret.x&&w.z>perto_ret.y&&w.x<perto_ret.z&&w.z<perto_ret.w) discard;
-	float rk=COLOR.g; vec3 c=mix(vec3(.25,.21,.12),vec3(.17,.19,.09),COLOR.r);
-	vec3 t=texture(t_rocha,vec2(w.x+w.z,w.y)/128.).rgb; c=mix(c,vec3(dot(t,vec3(.33)))*1.35*vec3(1.,.96,.9),rk);
-	if(COLOR.b>.5){ c=vec3(.03,.10,.14); ROUGHNESS=.15; } else ROUGHNESS=1.;
-	ALBEDO=c;
+	float n=fbm(lp.xz/170.), m=fbm(lp.xz/38.); vec3 c=mix(vec3(.31,.235,.135),vec3(.17,.185,.075),smoothstep(.35,.62,n))*mix(.75,1.15,m); c=mix(c,vec3(.10,.13,.05),smoothstep(.55,.62,m)*.6);
+	vec3 N=on; if(COLOR.g>.03){ vec3 rn; vec3 k=granito(lp,normalize(on),rn); float a=smoothstep(.15,.6,COLOR.g+(m-.5)*.5); c=mix(c,k,a); N=mix(on,rn,a); }
+	ROUGHNESS=1.; if(COLOR.b>.5){ c=vec3(.03,.10,.14); ROUGHNESS=.12; }
+	NORMAL=normalize((VIEW_MATRIX*vec4(N,0.)).xyz); ALBEDO=c; SPECULAR=.2;
 }

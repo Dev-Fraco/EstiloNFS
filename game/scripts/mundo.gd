@@ -63,20 +63,22 @@ func _mat(sh: String, p: Dictionary) -> ShaderMaterial:
 	for k in p: m.set_shader_parameter(k, p[k])
 	return m
 func _materiais() -> void:
-	mats.terreno = _mat("terreno", {t_sertao = _tx("sertao_cor.jpg"), t_urbano = _tx("calcada_cor.jpg"), t_rocha = _tx("rocha_cor.jpg"), t_lama = _tx("lama_cor.jpg"), t_areia = _tx("areia_cor.jpg")})
-	mats.longe = _mat("longe", {t_rocha = _tx("rocha_cor.jpg")})
+	var gr := {g_cor = _tx("rocha_cor.jpg"), g_nor = _tx("rocha_nor.jpg"), g_mac = _tx("rocha_macro_cor.jpg")}
+	mats.terreno = _mat("terreno", gr.merged({t_sertao = _tx("sertao_cor.jpg"), n_sertao = _tx("sertao_nor.jpg"), t_pedrisco = _tx("pedrisco_cor.jpg"), t_urbano = _tx("concreto_cor.jpg"), t_lama = _tx("lama_cor.jpg"), n_lama = _tx("lama_nor.jpg"), t_areia = _tx("areia_cor.jpg")}))
+	mats.longe = _mat("longe", gr); mats.rocha = _mat("rocha", gr)
+	mats.pedra = _mat("barragem", {cor = _tx("alvenaria_cor.jpg"), nor = _tx("alvenaria_nor.jpg"), piso = _tx("calcada_cor.jpg"), piso_n = _tx("calcada_nor.jpg")})
+	mats.capim = _mat("capim", {folhas = _tx("folhas.png")})
+	var fio := StandardMaterial3D.new(); fio.albedo_color = Color(.02, .02, .02); fio.cull_mode = BaseMaterial3D.CULL_DISABLED; fio.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED; mats.fio = fio
 	mats.pista = [
 		_mat("pista", {tex = _tx("asfalto_cor.jpg"), nor = _tx("asfalto_nor.jpg"), tipo = 0, camada = 3.0}),
 		_mat("pista", {tex = _tx("calcamento_cor.jpg"), nor = _tx("calcamento_nor.jpg"), tipo = 1, camada = 2.0}),
 		_mat("pista", {tex = _tx("terra_cor.jpg"), nor = _tx("terra_nor.jpg"), tipo = 2, camada = 1.0}),
-		_mat("pista", {tex = _tx("calcada_cor.jpg"), nor = _tx("asfalto_nor.jpg"), tipo = 3, camada = 0.0})]
-	for i in 6: mats["casa%d" % i] = _mat("casa", {reboco = _tx("reboco_cor.jpg"), telha = _tx("telha_cor.jpg"), tipo = i})
+		_mat("pista", {tex = _tx("calcada_cor.jpg"), nor = _tx("calcada_nor.jpg"), tipo = 3, camada = 0.0})]
+	for i in 6: mats["casa%d" % i] = _mat("casa", {reboco = _tx("reboco_cor.jpg"), reboco_n = _tx("reboco_nor.jpg"), descasca = _tx("descascado_cor.jpg"), tijolo = _tx("tijolo_cor.jpg"), tijolo_n = _tx("tijolo_nor.jpg"), telha = _tx("telha_cor.jpg"), telha_n = _tx("telha_nor.jpg"), fach = _tx("fachada_cor.png"), fach_n = _tx("fachada_nor.png"), tipo = i})
 	mats.planta = _mat("planta", {folhas = _tx("folhas.png"), vento = 1.0, copa = 3.35})
 	mats.fixo = _mat("planta", {folhas = _tx("folhas.png")})
 	for e: Array in [["boi", Vector3(1.0, .66, .8)], ["bode", Vector3(.6, .34, 1.35)], ["cavalo", Vector3(1.25, .70, 1.2)]]: mats[e[0]] = _mat("planta", {folhas = _tx("folhas.png"), bicho = 1.0, ombro = e[1]})
-	mats.rocha = _mat("rocha", {tex = _tx("rocha_cor.jpg"), nor = _tx("rocha_nor.jpg")})
 	mats.luz = _mat("luz_chao", {})
-	var pd := StandardMaterial3D.new(); pd.albedo_texture = _tx("muro_pedra_cor.jpg"); pd.normal_enabled = true; pd.normal_texture = _tx("muro_pedra_nor.jpg"); pd.uv1_scale = Vector3(.25, .25, .25); pd.roughness = .95; pd.albedo_color = Color(.62, .60, .58); pd.cull_mode = BaseMaterial3D.CULL_DISABLED; mats.pedra = pd
 
 func _prefabs() -> void:
 	for i in 6: malhas["casa%d" % i] = [_casa(i, true), _casa(i, false)]
@@ -121,6 +123,7 @@ func _casa(t: int, det: bool) -> ArrayMesh:
 		if det:
 			for x: float in [-.5, -.17, .17, .5]: caixa.call(Vector3(x, 0, .5), Vector3(-.09, -1, 2.2), Vector3(x, 1, .5), Vector3(.09, -.7, 2.38), 6, "xXzZ")
 			caixa.call(Vector3(-.5, 0, .5), Vector3(0, -1.6, 0), Vector3(.5, 0, .5), Vector3(0, .18, 2.5), 2)
+	if det and t <= 1: caixa.call(Vector3(-.5, 0, .5), Vector3(0, -1.6, 0), Vector3(.5, 0, .5), Vector3(0, .10, .95), 2)
 	if t == 0 or t == 3: # platibanda com moldura
 		caixa.call(Vector3(-.5, 1, .5), Vector3(0, 0, -.18), Vector3(.5, 1, .5), Vector3(0, .75, .02), 0 if t == 0 else 2)
 		if det:
@@ -194,6 +197,7 @@ func atualizar(g: Vector2, urgente := false) -> void:
 		WorkerThreadPool.wait_for_task_completion(pedidos[r.k]); pedidos.erase(r.k)
 		if maxi(absi(r.k.x - c.x), absi(r.k.y - c.y)) <= raio + 1: _instalar(r)
 	_longe(g)
+	if capim_raio > 0: _capim(g)
 
 func pronto_em(g: Vector2) -> bool:
 	var c := chave(g)
@@ -205,7 +209,7 @@ func tudo_pronto() -> bool:
 	for dx in range(-raio, raio + 1):
 		for dz in range(-raio, raio + 1):
 			if indice.has(alvo_chave + Vector2i(dx, dz)) and not blocos.has(alvo_chave + Vector2i(dx, dz)): return false
-	return longe_task < 0 and no_longe.mesh != null
+	return longe_task < 0 and no_longe.mesh != null and (capim_raio == 0 or (capim_ped.is_empty() and capim.size() > 4))
 
 func recentrar(g: Vector2) -> void:
 	var c := chave(g)
@@ -215,6 +219,7 @@ func recentrar(g: Vector2) -> void:
 	for m in marcos: m[0].position = local(m[1], m[2]); m[0].reset_physics_interpolation()
 	if no_longe.mesh: no_longe.position = local(longe_centro); no_longe.reset_physics_interpolation()
 	for b in corpos: b.position.y = -900
+	for k in capim: capim[k].position = local(Vector2(k) * CC); capim[k].reset_physics_interpolation()
 	_ret(); origem_mudou.emit(d)
 
 func _ret() -> void:
@@ -266,6 +271,7 @@ func _instalar(r: Dictionary) -> void:
 	t.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	if r.pistas:
 		var p := MeshInstance3D.new(); p.mesh = r.pistas; p.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF; no.add_child(p)
+	if r.fios: var fi := MeshInstance3D.new(); fi.mesh = r.fios; fi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF; no.add_child(fi); r.finos.append(fi)
 	var casas := []
 	for e in r.mms:
 		var mi := MultiMeshInstance3D.new(); mi.multimesh = e.mm; mi.custom_aabb = r.caixa; no.add_child(mi)
@@ -346,7 +352,7 @@ func _montar(k: Vector2i) -> void:
 		# o braco do poste (+y no Blender) vira -z no Godot: gira 180
 		po.append_array([-c, 0.0, -s, x, 0.0, 1.0, 0.0, y, s, 0.0, -c, z, 1.0, 1.0, 1.0, 0.0]); lu.append_array([1.0, 0.0, 0.0, x + s * 3, 0.0, 1.0, 0.0, h_bloco(H, clampf(x + s * 3, 0, CS), clampf(z + c * 3, 0, CS)) + .12, 0.0, 0.0, 1.0, z + c * 3, 1.0, 1.0, 1.0, 0.0])
 		duros.append(Vector2(x, z)); r.postes.append(Vector3(x + s * 1.7, y + 7.2, z + c * 1.7))
-	r.duros = duros
+	r.duros = duros; r.fios = _fios(r.postes)
 	o += nl * 6; _mm(r, "poste", malhas.poste, po); _mm(r, "luz", malhas.luz, lu)
 	# ruas
 	var S := [_novo(), _novo(), _novo(), _novo()]; r.vias = []
@@ -354,8 +360,9 @@ func _montar(k: Vector2i) -> void:
 		var v := {cl = d[o], sf = d[o + 1], fl = d[o + 2], w = d[o + 3] * .1}; var n := d.decode_u16(o + 4); o += 6; var P := PackedVector2Array(); P.resize(n); var bb := Rect2()
 		for j in n: P[j] = Vector2(d.decode_u16(o + j * 4) * sc, d.decode_u16(o + j * 4 + 2) * sc); bb = Rect2(P[j], Vector2.ZERO) if j == 0 else bb.expand(P[j])
 		o += n * 4; v.p = P; v.caixa = bb.grow(v.w * .5 + 3); r.vias.append(v)
-		if v.fl & 4 and v.sf != TERRA and v.cl < 6: _fita(S[3], H, P, v.w * .5 + 2.3, v)
-		_fita(S[v.sf], H, P, v.w * .5, v)
+	for v: Dictionary in r.vias:
+		if v.fl & 4 and v.sf != TERRA and v.cl < 6: _fita(S[3], H, v.p, v.w * .5 + 2.3, v)
+		_fita(S[v.sf], H, v.p, v.w * .5, v, r.vias)
 	r.pistas = null
 	for t: int in [3, 2, 1, 0]:
 		if S[t].v.size() == 0: continue
@@ -364,15 +371,33 @@ func _montar(k: Vector2i) -> void:
 		r.pistas.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, A); r.pistas.surface_set_material(r.pistas.get_surface_count() - 1, mats.pista[t])
 	trava.lock(); prontos.append(r); trava.unlock()
 
+func _fios(P: PackedVector3Array) -> ArrayMesh:
+	var V := PackedVector3Array()
+	for i in P.size() - 1:
+		for k in [i + 1, i + 2]:
+			if k >= P.size(): continue
+			var d := P[i].distance_to(P[k])
+			if d < 20 or d > 62: continue
+			var lt := Vector3(P[k].z - P[i].z, 0, P[i].x - P[k].x) / d
+			for f: Array in [[-.7, .75], [0.0, .78], [.7, .75], [0.0, -.9]]:
+				var ant: Vector3 = P[i] + lt * f[0] + Vector3.UP * f[1]
+				for q in range(1, 6): var t := q / 5.0; var at: Vector3 = P[i].lerp(P[k], t) + lt * f[0] + Vector3.UP * (f[1] - 4.0 * .55 * t * (1 - t)); var e := Vector3(0, .022, 0); V.append_array([ant - e, ant + e, at + e, ant - e, at + e, at - e]); ant = at
+			break
+	if V.is_empty(): return null
+	var A := []; A.resize(Mesh.ARRAY_MAX); A[Mesh.ARRAY_VERTEX] = V; var m := ArrayMesh.new(); m.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, A); m.surface_set_material(0, mats.fio); return m
 func _novo() -> Dictionary: return {v = PackedVector3Array(), u = PackedVector2Array(), c = PackedColorArray(), i = PackedInt32Array()}
 func _mm(r: Dictionary, nome: String, mesh: Mesh, l: Array) -> void:
 	if l.is_empty(): return
 	var m := MultiMesh.new(); m.transform_format = MultiMesh.TRANSFORM_3D; m.use_custom_data = true; m.mesh = mesh; m.instance_count = l.size() / 16; m.buffer = PackedFloat32Array(l); r.mms.append({nome = nome, mm = m})
 
-func _fita(S: Dictionary, H: PackedFloat32Array, P: PackedVector2Array, hw: float, v: Dictionary) -> void:
+func _fita(S: Dictionary, H: PackedFloat32Array, P: PackedVector2Array, hw: float, v: Dictionary, todas: Array = []) -> void:
+	var viz := []
+	if v.sf == 0:
+		for o: Dictionary in todas:
+			if o.p != v.p and o.cl < 6 and o.caixa.intersects(v.caixa): viz.append(o)
 	var Q := PackedVector2Array()
 	for j in P.size() - 1:
-		var n := maxi(1, ceili(P[j].distance_to(P[j + 1]) / 8.0))
+		var n := maxi(1, ceili(P[j].distance_to(P[j + 1]) / (4.0 if not viz.is_empty() else 8.0)))
 		for q in n: Q.append(P[j].lerp(P[j + 1], float(q) / n))
 	Q.append(P[P.size() - 1])
 	var c := Color(hw / 20.0, v.cl / 8.0, 1.0 if v.fl & 1 else 0.0, 1.0); var b: int = S.v.size(); var s := 0.0; var n := Q.size(); var cols := [-1.0, -.5, 0.0, .5, 1.0] if hw > 2.8 else [-1.0, 0.0, 1.0]; var K := cols.size()
@@ -381,6 +406,14 @@ func _fita(S: Dictionary, H: PackedFloat32Array, P: PackedVector2Array, hw: floa
 		if t == Vector2.ZERO: t = t1
 		var m := Vector2(-t.y, t.x) * minf(1.0 / maxf(t.dot(t1), .3), 1.8)
 		if j: s += Q[j].distance_to(Q[j - 1])
+		# faixas pintadas somem dentro dos cruzamentos
+		c.a = 1.0
+		for o: Dictionary in viz:
+			if not o.caixa.has_point(Q[j]): continue
+			for z in o.p.size() - 1:
+				var dz: Vector2 = o.p[z + 1] - o.p[z]
+				if absf(t.cross(dz.normalized())) > .35 and Q[j].distance_to(Geometry2D.get_closest_point_to_segment(Q[j], o.p[z], o.p[z + 1])) < o.w * .5 + 2.0: c.a = 0.0; break
+			if c.a == 0.0: break
 		for x: float in cols: var p := Q[j] + m * hw * x; S.v.append(Vector3(p.x, h_bloco(H, p.x, p.y) + .04, p.y)); S.u.append(Vector2(hw * x, s)); S.c.append(c)
 		if j:
 			for q in K - 1: var a := b + (j - 1) * K + q; S.i.append_array([a, a + K, a + 1, a + 1, a + K, a + K + 1])
@@ -405,6 +438,54 @@ func _montar_longe(c: Vector2) -> void:
 		for i in M - 1: var a := j * M + i; I.append_array([a, a + 1, a + M, a + 1, a + M + 1, a + M])
 	var ar := []; ar.resize(Mesh.ARRAY_MAX); ar[Mesh.ARRAY_VERTEX] = V; ar[Mesh.ARRAY_NORMAL] = NN; ar[Mesh.ARRAY_COLOR] = C; ar[Mesh.ARRAY_INDEX] = I
 	var m := ArrayMesh.new(); m.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, ar); m.surface_set_material(0, mats.longe); longe_novo = [m, c]
+
+# ------------------------------------------------------------------ capim perto da camera
+const CC := 24.0
+var capim := {}; var capim_ped := {}; var capim_ok: Array = []; var capim_raio := 3; var capim_dens := 1.0; var malha_capim: ArrayMesh
+func _malha_capim() -> void:
+	var V := PackedVector3Array(); var U := PackedVector2Array(); var I := PackedInt32Array()
+	for k in 2:
+		var d := Vector3(cos(k * PI / 2 + .3), 0, sin(k * PI / 2 + .3)) * .55; var b := V.size(); V.append_array([-d, d, d + Vector3.UP, -d + Vector3.UP]); U.append_array([Vector2(0, 1), Vector2(1, 1), Vector2(1, 0), Vector2(0, 0)]); I.append_array([b, b + 1, b + 2, b, b + 2, b + 3])
+	var A := []; A.resize(Mesh.ARRAY_MAX); A[Mesh.ARRAY_VERTEX] = V; A[Mesh.ARRAY_TEX_UV] = U; A[Mesh.ARRAY_INDEX] = I; malha_capim = ArrayMesh.new(); malha_capim.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, A); malha_capim.surface_set_material(0, mats.capim)
+func _capim(g: Vector2) -> void:
+	if malha_capim == null: _malha_capim()
+	mats.capim.set_shader_parameter("alcance", capim_raio * CC)
+	trava.lock(); var nv := capim_ok; capim_ok = []; trava.unlock()
+	for r in nv:
+		WorkerThreadPool.wait_for_task_completion(capim_ped[r[0]]); capim_ped.erase(r[0]); var mi := MultiMeshInstance3D.new(); mi.multimesh = r[1]; mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF; mi.position = local(Vector2(r[0]) * CC); add_child(mi); mi.reset_physics_interpolation(); capim[r[0]] = mi
+	var c := Vector2i(floori(g.x / CC), floori(g.y / CC))
+	for k in capim.keys():
+		if maxi(absi(k.x - c.x), absi(k.y - c.y)) > capim_raio + 1: capim[k].queue_free(); capim.erase(k)
+	for an in capim_raio + 1:
+		for dx in range(-an, an + 1):
+			for dz in range(-an, an + 1):
+				var k := c + Vector2i(dx, dz)
+				if maxi(absi(dx), absi(dz)) != an or capim.has(k) or capim_ped.has(k) or capim_ped.size() >= 3: continue
+				var b = blocos.get(chave((Vector2(k) + Vector2(.5, .5)) * CC))
+				if b: capim_ped[k] = WorkerThreadPool.add_task(_montar_capim.bind(k, b.H, b.cores, b.vias, b.k, b.caixas))
+func _montar_capim(k: Vector2i, H: PackedFloat32Array, cores: PackedColorArray, vias: Array, bk: Vector2i, cx: PackedFloat32Array) -> void:
+	var rg := RandomNumberGenerator.new(); rg.seed = hash(k); var o := Vector2(k) * CC - Vector2(bk) * CS; var ret := Rect2(o, Vector2(CC, CC)); var segs := []; var cas := []; var F := PackedFloat32Array()
+	for v in vias:
+		if v.caixa.intersects(ret):
+			for j in v.p.size() - 1:
+				if Rect2(v.p[j], Vector2.ZERO).expand(v.p[j + 1]).grow(v.w * .5 + 3).intersects(ret): segs.append([v.p[j], v.p[j + 1], v.w * .5 + (2.5 if v.fl & 4 and v.sf != TERRA else .15)])
+	for i in range(0, cx.size(), 7):
+		if Vector2(cx[i], cx[i + 1]).distance_to(o + Vector2(12, 12)) < 17 + (cx[i + 3] + cx[i + 4]) * .5: cas.append([Vector2(cx[i], cx[i + 1]), cx[i + 2], cx[i + 3] * .5 + .3, cx[i + 4] * .5 + 1.0])
+	for i in int(620 * capim_dens):
+		var p := o + Vector2(rg.randf(), rg.randf()) * CC; var t := rg.randf()
+		if p.x < 0 or p.y < 0 or p.x >= CS or p.y >= CS: continue
+		var c: Color = cores[clampi(roundi(p.y / ST), 0, N) * (N + 1) + clampi(roundi(p.x / ST), 0, N)]; var w := p + Vector2(bk) * CS; var man := sin(w.x * .11 + sin(w.y * .07) * 2) * sin(w.y * .13 + 1.7) * .5 + .5
+		if t > (.25 + man * .85) * (1 - c.r * .82) * (1 - c.g) * (1 - c.b * .72) * (1 - c.a * .9): continue
+		var ruim := false
+		for s: Array in segs: if p.distance_to(Geometry2D.get_closest_point_to_segment(p, s[0], s[1])) < s[2]: ruim = true; break
+		if ruim: continue
+		for h: Array in cas: var q: Vector2 = (p - h[0]).rotated(h[1]); if absf(q.x) < h[2] and absf(q.y) < h[3]: ruim = true; break
+		if ruim: continue
+		var a := rg.randf() * TAU; var e := rg.randf_range(.55, 1.15); var y := e * rg.randf_range(.45, .85); var g := rg.randf_range(.8, 1.15); var vd := smoothstep(.35, .8, man)
+		F.append_array([cos(a) * e, 0.0, sin(a) * e, p.x - o.x, 0.0, y, 0.0, h_bloco(H, p.x, p.y) - .03, -sin(a) * e, 0.0, cos(a) * e, p.y - o.y, g * lerpf(1.0, .70, vd), g * lerpf(.94, .92, vd), g * lerpf(.80, .55, vd), rg.randf()])
+	var m := MultiMesh.new(); m.transform_format = MultiMesh.TRANSFORM_3D; m.use_custom_data = true; m.mesh = malha_capim; m.instance_count = F.size() / 16
+	if F.size(): m.buffer = F
+	trava.lock(); capim_ok.append([k, m]); trava.unlock()
 
 # ------------------------------------------------------------------ colisores perto do carro
 func colisores(g: Vector2, dt: float) -> void:
@@ -447,4 +528,5 @@ func na_rota(g: Vector2) -> Array:
 	r[1] = sqrt(m); return r
 func _exit_tree() -> void:
 	for k in pedidos: WorkerThreadPool.wait_for_task_completion(pedidos[k])
+	for k in capim_ped: WorkerThreadPool.wait_for_task_completion(capim_ped[k])
 	if longe_task >= 0: WorkerThreadPool.wait_for_task_completion(longe_task)
