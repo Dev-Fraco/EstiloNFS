@@ -18,6 +18,7 @@ var acel := 0.0; var freio := 0.0; var dir := 0.0; var mao := false; var nitro :
 var tanque := 1.0
 var piso := {tipo = 0, via = 0, urbano = true, dist = 0.0}
 var marcha := 1; var rpm := 900.0; var kmh := 0.0; var derrap := 0.0; var esterco := 0.0
+var sens := 6                # sensibilidade do giro, 1 a 10 (menu)
 var _t := 0; var _pt := 0.0
 var poeira: Array = []
 var sons := {}
@@ -87,7 +88,8 @@ func _physics_process(dt: float) -> void:
 	if _t % 4 == 0: piso = mundo.piso(mundo.global2d(global_position), global_position.y)
 	var ade: float = ADER[piso.tipo] * F.grip; var g := 9.81
 	# direcao: menos angulo em alta
-	var alvo := dir * lerpf(.62, .075, clampf(kmh / 190.0, 0, 1) ** .55); esterco = move_toward(esterco, alvo, dt * lerpf(2.6, 1.1, clampf(kmh / 160, 0, 1)))
+	var sf := .55 + sens * .09; var gl := 1.35 + sens * .09; var alvo := dir * minf(lerpf(.62, .13, clampf(kmh / 190.0, 0, 1) ** .55) * sf, .78); esterco = move_toward(esterco, alvo, dt * sf * lerpf(4.6, 2.4, clampf(kmh / 160, 0, 1)))
+	var ac := 0.0 if freio > .05 else acel # o freio sempre vence o acelerador
 	# cambio
 	var rel := [3.5, 2.05, 1.42, 1.06, .84]; var vm: float = F.vmax / 3.6; var kr: float = 6600.0 / (vm * 1.03 * rel[4]); var rr: float = absf(vf) * kr * rel[marcha - 1]
 	if rr > 6350 and marcha < 5: marcha += 1; _pt = .16
@@ -110,20 +112,21 @@ func _physics_process(dt: float) -> void:
 		var fr := frente.rotated(B.y, esterco) if i < 2 else frente; fr = (fr - n * fr.dot(n)).normalized(); var ld := fr.cross(n).normalized(); var vp := vel + angular_velocity.cross(pc - global_transform * center_of_mass); var vl := vp.dot(ld); var vlong := vp.dot(fr)
 		var mu := ade * (.52 if mao and i >= 2 else 1.0); var peso := lerpf(fn, F.massa * g / 4, .5); var flat_: float = -vl * F.massa / 4.0 / dt * (.30 if i < 2 else .32); var flon := 0.0
 		var tra: bool = (F.trac == 0 and i < 2) or (F.trac == 1 and i >= 2) or F.trac == 2; var div := 4.0 if F.trac == 2 else 2.0
-		if tra: flon += fm * acel / div
-		if re: if tra and vf > -11: flon -= F.massa * 4.2 / div
-		elif freio > 0: flon -= signf(vlong) * minf(freio * F.massa * 11.0 / 4, absf(vlong) * F.massa / 4 / dt)
+		if tra: flon += fm * ac / div
+		var fre := freio > 0 and not re
+		if re and tra and vf > -11: flon -= F.massa * 4.2 / div
+		if fre: flon -= signf(vlong) * minf(freio * F.massa * 19.0 / 4, absf(vlong) * F.massa / 4 / dt)
 		if mao and i >= 2: flon = -signf(vlong) * minf(F.massa * 4.5 / 2, absf(vlong) * F.massa / 4 / dt)
 		if acel < .05 and freio < .05: flon -= vlong * F.massa * .012 + signf(vlong) * minf(F.massa * .12, absf(vlong) * F.massa / 8 / dt)
 		flon -= vlong * F.massa * RESIST[piso.tipo] * .25
-		var lim := mu * peso; var tot := Vector2(flat_, flon); var ex := tot.length() / maxf(lim, 1); if absf(vl) > 1.5: desl = maxf(desl, clampf((absf(vl) - 1.5) / 5, 0, 1))
+		var lim := mu * peso * (maxf(gl, 1.55) if fre else 1.0 if mao else gl); var tot := Vector2(flat_, flon); var ex := tot.length() / maxf(lim, 1); if absf(vl) > 1.5: desl = maxf(desl, clampf((absf(vl) - 1.5) / 5, 0, 1))
 		if ex > 1: flat_ = clampf(flat_, -lim, lim) * (.94 if ex > 1.6 else 1.0); flon = clampf(flon, -sqrt(maxf(lim * lim - flat_ * flat_ * .75, 0)), sqrt(maxf(lim * lim - flat_ * flat_ * .75, 0)))
 		apply_force(ld * flat_ + fr * flon, ba + B.y * .22)
 		r[0].position.y = clampf(.42 + r[1].y - (comp - x) + J.wr, J.wr - .15, J.wr + .16) ; r[0].rotation.y = esterco if i < 2 else 0.0; r[4].rotate_x(-(0.0 if mao and i >= 2 else vlong) / J.wr * dt)
 	no_chao = total; derrap = lerpf(derrap, desl, .2)
 	apply_central_force(-vel * vel.length() * .42 - B.y * vf * vf * .35)
 	if total >= 2: # controle de estabilidade: segura a guinada, solta com freio de mao
-		var alvo_g: float = vf * tan(esterco) / (J.eixos[0] - J.eixos[1]); var lm: float = ade * g * 1.05 / maxf(absf(vf), 4); alvo_g = clampf(alvo_g, -lm, lm); apply_torque(B.y * (alvo_g - angular_velocity.dot(B.y)) * F.massa * (1.2 if mao else 5.5))
+		var alvo_g: float = vf * tan(esterco) / (J.eixos[0] - J.eixos[1]); var lm: float = ade * g * gl / maxf(absf(vf), 4); alvo_g = clampf(alvo_g, -lm, lm); apply_torque(B.y * (alvo_g - angular_velocity.dot(B.y)) * F.massa * (1.2 if mao else 5.5))
 	elif total == 0: apply_torque(-angular_velocity * F.massa * .5 + B.y.cross(Vector3.UP) * F.massa * 2.0)
 	capotado = capotado + dt if B.y.y < .35 and vel.length() < 4 else 0.0
 	_efeitos(nit, dt)

@@ -36,7 +36,7 @@ func comandos(dt: float) -> void:
 	var k := func(a: int, b: int) -> bool: return Input.is_physical_key_pressed(a) or Input.is_physical_key_pressed(b)
 	var d := (1.0 if aperta("esq") or k.call(KEY_A, KEY_LEFT) else 0.0) - (1.0 if aperta("dir") or k.call(KEY_D, KEY_RIGHT) else 0.0); var ax := Input.get_joy_axis(0, JOY_AXIS_LEFT_X)
 	if absf(ax) > .15: d = -ax
-	carro.dir = move_toward(carro.dir, d, dt * (4.0 if d != 0 else 6.0))
+	carro.dir = move_toward(carro.dir, d, dt * (5.0 + carro.sens * .5 if d != 0 else 9.0))
 	carro.acel = maxf(1.0 if aperta("acel") or k.call(KEY_W, KEY_UP) else 0.0, Input.get_joy_axis(0, JOY_AXIS_TRIGGER_RIGHT)); carro.freio = maxf(1.0 if aperta("freio") or k.call(KEY_S, KEY_DOWN) else 0.0, Input.get_joy_axis(0, JOY_AXIS_TRIGGER_LEFT)); carro.mao = aperta("mao") or Input.is_physical_key_pressed(KEY_SPACE) or Input.is_joy_button_pressed(0, JOY_BUTTON_A); carro.nitro = aperta("nitro") or Input.is_physical_key_pressed(KEY_SHIFT) or Input.is_joy_button_pressed(0, JOY_BUTTON_X)
 func avisar(t: String) -> void: aviso = t; aviso_t = 3.5
 func _process(dt: float) -> void:

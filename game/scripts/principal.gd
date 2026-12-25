@@ -5,6 +5,7 @@ var sol: DirectionalLight3D; var amb: Environment; var ceu: ShaderMaterial; var 
 var hora := 16.0; var noite := 0.0; var modo_cam := 0; var jogando := false; var carregando := true; var destino := []; var girar := 0.6; var _ti := 0.0; var fora_t := 0.0; var ultimo := []
 var ids: Array = Carro.FICHAS.keys(); var sel := 0; var cores := [Color(.75, .03, .03), Color(.02, .10, .45), Color(.9, .55, .02), Color(.02, .02, .025), Color(.85, .85, .85), Color(.03, .35, .12), Color(.35, .03, .45)]; var cor := 0; var lugar := 0; var qual := 1; var passa := true
 var rotulos := {}; var tela: Label; var sombra_cfg := [0, 90, 160]
+var giro := 6                 # sensibilidade do giro (menu)
 const SALVO := "user://opcoes.json"
 func _ready() -> void:
 	Engine.max_fps = 60; _abrir()
@@ -13,15 +14,15 @@ func _ready() -> void:
 	sol = DirectionalLight3D.new(); sol.shadow_enabled = true; sol.directional_shadow_mode = DirectionalLight3D.SHADOW_PARALLEL_2_SPLITS; sol.shadow_bias = .06; sol.shadow_normal_bias = 1.6; add_child(sol)
 	cam = Camera3D.new(); cam.far = 9000; cam.near = .15; cam.physics_interpolation_mode = Node.PHYSICS_INTERPOLATION_MODE_OFF; add_child(cam)
 	for i in 5: var o := OmniLight3D.new(); o.light_color = Color(1, .68, .34); o.omni_range = 19; o.omni_attenuation = 1.1; o.light_energy = 0; add_child(o); postes.append(o)
-	mundo = Mundo.new(); add_child(mundo); carro = Carro.new(); carro.mundo = mundo; carro.freeze = true; add_child(carro); trafego = Trafego.new(); trafego.mundo = mundo; trafego.jogador = carro; add_child(trafego); gps = Gps.new(); add_child(gps); estrada = Estrada.new(); estrada.mundo = mundo; estrada.carro = carro; add_child(estrada)
+	mundo = Mundo.new(); add_child(mundo); carro = Carro.new(); carro.sens = giro; carro.mundo = mundo; carro.freeze = true; add_child(carro); trafego = Trafego.new(); trafego.mundo = mundo; trafego.jogador = carro; add_child(trafego); gps = Gps.new(); add_child(gps); estrada = Estrada.new(); estrada.mundo = mundo; estrada.carro = carro; add_child(estrada)
 	mundo.origem_mudou.connect(func(d): var v := carro.linear_velocity; var w := carro.angular_velocity; carro.global_position += d; carro.linear_velocity = v; carro.angular_velocity = w; carro.reset_physics_interpolation(); cam.position += d; trafego.mover(d); estrada.mover(d))
 	var cl := CanvasLayer.new(); add_child(cl); hud = Hud.new(); hud.jogo = self; hud.carro = carro; hud.mundo = mundo; hud.gps = gps; hud.visible = false; cl.add_child(hud); estrada.aviso.connect(hud.avisar); gps.chegou.connect(func(): hud.avisar("Você chegou ao destino!")); mapa_tela = MapaGps.new(); mapa_tela.jogo = self; mapa_tela.gps = gps; mapa_tela.mundo = mundo; mapa_tela.carro = carro; mapa_tela.est = estrada; _menu(cl); cl.add_child(mapa_tela); _qualidade(); _trocar(); ir(lugar); _luz()
 	if OS.get_cmdline_user_args().size(): var t: Node = load("res://scripts/teste.gd").new(); t.j = self; add_child(t)
 func _abrir() -> void:
 	if FileAccess.file_exists(SALVO):
 		var d = JSON.parse_string(FileAccess.get_file_as_string(SALVO))
-		if d is Dictionary: sel = clampi(d.get("carro", 0), 0, ids.size() - 1); cor = clampi(d.get("cor", 0), 0, cores.size() - 1); qual = clampi(d.get("qual", 1), 0, 2); hora = d.get("hora", 16.0); lugar = clampi(d.get("lugar", 0), 0, 10)
-func _salvar() -> void: var f := FileAccess.open(SALVO, FileAccess.WRITE); if f: f.store_string(JSON.stringify({carro = sel, cor = cor, qual = qual, hora = hora, lugar = lugar}))
+		if d is Dictionary: sel = clampi(d.get("carro", 0), 0, ids.size() - 1); cor = clampi(d.get("cor", 0), 0, cores.size() - 1); qual = clampi(d.get("qual", 1), 0, 2); hora = d.get("hora", 16.0); giro = clampi(d.get("giro", 6), 1, 10); lugar = clampi(d.get("lugar", 0), 0, 10)
+func _salvar() -> void: var f := FileAccess.open(SALVO, FileAccess.WRITE); if f: f.store_string(JSON.stringify({carro = sel, cor = cor, qual = qual, hora = hora, lugar = lugar, giro = giro}))
 func _qualidade() -> void:
 	mundo.raio = [1, 2, 3][qual]; mundo.fracao_mato = [.4, .75, 1.0][qual]; trafego.limite = [12, 20, 28][qual]; get_viewport().scaling_3d_scale = [.65, .82, 1.0][qual]; get_viewport().msaa_3d = Viewport.MSAA_DISABLED if qual == 0 else Viewport.MSAA_2X; sol.shadow_enabled = qual > 0; sol.directional_shadow_max_distance = sombra_cfg[qual]; amb.glow_enabled = qual > 0; mundo.alvo_chave = Vector2i(99999, 99999)
 	alvo_esc = get_viewport().scaling_3d_scale; mundo.capim_raio = [0, 2, 3][qual]; mundo.capim_dens = [0.0, .7, 1.0][qual]
@@ -60,9 +61,12 @@ func _physics_process(dt: float) -> void:
 		if carro.capotado > 2.5: _voltar()
 		var y := mundo.altura(g)
 		if carro.global_position.y < y - 8: carro.colocar(g, carro.global_rotation.y + PI)
-		if not mundo.indice.has(Mundo.chave(g)): fora_t += dt; hud.avisar("Fim do mapa: volte para a pista"); if fora_t > 4: fora_t = 0; ir(lugar)
+		if not mundo.indice.has(Mundo.chave(g)):
+			fora_t += dt; hud.avisar("Fim do mapa: volte para a pista")
+			if fora_t > 4: fora_t = 0; ir(lugar)
 		else: fora_t = 0
-		if not mundo.pronto_em(g): if not mundo.blocos.has(Mundo.chave(g)) and mundo.indice.has(Mundo.chave(g)): carro.freeze = true
+		if not mundo.pronto_em(g):
+			if not mundo.blocos.has(Mundo.chave(g)) and mundo.indice.has(Mundo.chave(g)): carro.freeze = true
 		elif carro.freeze: carro.freeze = false
 func _process(dt: float) -> void:
 	var g := mundo.global2d(carro.get_global_transform_interpolated().origin); mundo.atualizar(g, carregando); Marcos.assentar(mundo)
@@ -125,6 +129,7 @@ func _menu(cl: CanvasLayer) -> void:
 	_linha(vb, "lugar", "Local", func(d): ir(posmod(lugar + d, mundo.mapa.pontos.size())))
 	_linha(vb, "hora", "Horário", func(d): hora = fposmod(roundf(hora) + d * 2, 24); _luz())
 	_linha(vb, "qual", "Gráficos", func(d): qual = posmod(qual + d, 3); _qualidade())
+	_linha(vb, "giro", "Giro", func(d): giro = clampi(giro + d, 1, 10); carro.sens = giro; _salvar())
 	var b := Button.new(); b.text = "DIRIGIR"; b.custom_minimum_size.y = 76; b.add_theme_font_size_override("font_size", 34); _estilo(b, Color(1, .60, .05), Color(.05, .05, .05)); b.pressed.connect(dirigir); vb.add_child(b); _rot()
 	var cr := Label.new(); cr.text = "Mapa: © OpenStreetMap, Overture Maps · Relevo: SRTM · Texturas: Poly Haven"; cr.add_theme_font_size_override("font_size", 13); cr.modulate.a = .6; vb.add_child(cr)
 func _estilo(b: Button, bg: Color, fg: Color) -> void:
@@ -137,7 +142,7 @@ func _linha(vb: Control, id: String, nome: String, f: Callable) -> void:
 	for x in [[a, -1], [b, 1]]: x[0].custom_minimum_size = Vector2(64, 58); x[0].add_theme_font_size_override("font_size", 24); _estilo(x[0], Color(.13, .18, .25), Color.WHITE); x[0].pressed.connect(func(): f.call(x[1]); _rot())
 	h.add_child(a); h.add_child(l); h.add_child(b); rotulos[id] = l
 func _rot() -> void:
-	var F: Dictionary = Carro.FICHAS[ids[sel]]; rotulos.carro.text = "%s · %d cv" % [F.nome, F.cv]; rotulos.cor.text = ["Vermelho", "Azul", "Laranja", "Preto", "Branco", "Verde", "Roxo"][cor]; rotulos.cor.add_theme_color_override("font_color", cores[cor].lightened(.45)); rotulos.lugar.text = mundo.mapa.pontos[lugar][0]; rotulos.hora.text = "%02d:00" % int(hora); rotulos.qual.text = ["Baixo", "Médio", "Alto"][qual]
+	var F: Dictionary = Carro.FICHAS[ids[sel]]; rotulos.carro.text = "%s · %d cv" % [F.nome, F.cv]; rotulos.cor.text = ["Vermelho", "Azul", "Laranja", "Preto", "Branco", "Verde", "Roxo"][cor]; rotulos.cor.add_theme_color_override("font_color", cores[cor].lightened(.45)); rotulos.lugar.text = mundo.mapa.pontos[lugar][0]; rotulos.hora.text = "%02d:00" % int(hora); rotulos.giro.text = "%d de 10 · %s" % [giro, "Leve" if giro < 5 else "Normal" if giro < 7 else "Rápido" if giro < 9 else "Muito rápido"]; rotulos.qual.text = ["Baixo", "Médio", "Alto"][qual]
 func dirigir() -> void: jogando = true; menu.visible = false; hud.visible = true; carro.freeze = carregando; carro.tocar(true); _salvar()
 func _notification(w: int) -> void:
 	if w == NOTIFICATION_WM_GO_BACK_REQUEST:

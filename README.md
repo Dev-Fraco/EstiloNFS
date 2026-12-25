@@ -2,7 +2,7 @@
 
 Jogo de corrida em mapa aberto, estilo Need for Speed Underground 2, feito no **Godot 4.7.2** para Android. Projeto de aprendizado, sem publicação.
 
-## O que já tem (versão 0.3: rodovia real e GPS)
+## O que já tem (versão 0.4)
 - **Rota real Fortaleza → Quixadá em escala 1:1**, 166,5 km: BR-116 e, a partir do km 72, BR-122 (é assim na vida real).
 - Ruas, contorno das casas e relevo reais. Fachadas são geradas no estilo da região.
 - **Açude do Cedro seco** com a barragem de 415 m de comprimento, 4 m de largura e 20 m de altura.
@@ -17,6 +17,7 @@ Jogo de corrida em mapa aberto, estilo Need for Speed Underground 2, feito no **
 
 - **Rodovia com dados reais**: pista dupla da BR-116 até a altura de Pacajus, pista simples depois, BR-122 estreita e sem acostamento; viadutos, alças, passarelas, defensas, postos, semáforos, paradas de ônibus, limites de velocidade, radares e marcos de km.
 - **GPS**: botão MAPA (ou toque no minimapa, ou tecla M) abre o mapa inteiro; toque num ponto ou escolha na lista, veja distância e tempo e inicie. A rota respeita a mão das ruas, avisa cada curva com o nome da rua e recalcula se você sair dela.
+- Sensibilidade do giro ajustável no menu (1 a 10).
 - 5 carros fictícios, nitro, freio de mão, 3 câmeras, minimapa, dia e noite, tráfego que segue as ruas.
 
 ## Abrir

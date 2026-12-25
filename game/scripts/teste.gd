@@ -15,6 +15,7 @@ func _ready() -> void:
 	t0 = Time.get_ticks_msec()
 	if A.has("dest"): _dest()
 	if A.has("toque"): _toque()
+	if A.has("medir"): _medir()
 func _dest() -> void:
 	while not j.gps.pronto or j.carregando: await get_tree().process_frame
 	var p: Array = j.mundo.mapa.pontos[int(A.dest)] if A.dest.is_valid_int() else []; var g := Vector2(p[1][0], p[1][1]) if p.size() else Vector2(float(A.dest.split(",")[0]), float(A.dest.split(",")[1])); var fr: Vector3 = -j.carro.global_transform.basis.z; print("gps pronto em ", Time.get_ticks_msec() / 1000.0); var q := Time.get_ticks_usec()
@@ -26,6 +27,29 @@ func _dest() -> void:
 	if A.has("mapa"): j.botao("mapa"); if A.has("zm"): j.mapa_tela.z = float(A.zm); j.mapa_tela.centro = j.mundo.global2d(j.carro.global_position)
 func _tq(i: int, p: Vector2, ap: bool) -> void: var e := InputEventScreenTouch.new(); e.index = i; e.position = p; e.pressed = ap; Input.parse_input_event(e); await get_tree().create_timer(.12).timeout
 func _ar(i: int, p: Vector2) -> void: var e := InputEventScreenDrag.new(); e.index = i; e.position = p; Input.parse_input_event(e); await get_tree().create_timer(.12).timeout
+func _medir() -> void: # freio e giro, com os botoes de verdade da tela
+	while j.carregando or not j.mundo.tudo_pronto(): await get_tree().process_frame
+	j.trafego.limpar(); j.trafego.set_physics_process(false); var c: Carro = j.carro; var g0: Vector2 = j.mundo.global2d(c.global_position); var R: Array = j.mundo.na_rota(g0); var d: Vector2 = R[3]; var ang := atan2(d.x, d.y); var esc: Vector2 = get_viewport().get_screen_transform().get_scale(); var bt: Dictionary = j.hud.botoes
+	print("SENS carregada ", c.sens)
+	if A.has("sens"): c.sens = int(A.sens)
+	for v: float in [60.0, 100.0, 150.0]:
+		for junto in 2:
+			c.colocar(R[2], ang); for i in 40: await get_tree().physics_frame
+			c.linear_velocity = -c.global_transform.basis.z * v / 3.6; var p0: Vector3 = c.global_position; var o0: Vector3 = j.mundo.local(Vector2.ZERO, 0); var n := 0
+			if junto: _tq(1, bt.acel[0] * esc, true)
+			_tq(0, bt.freio[0] * esc, true)
+			while (n < 5 or c.kmh > 3) and n < 900: n += 1; await get_tree().physics_frame
+			print("FREIO de ", v, " km/h", " com acelerador junto" if junto else "", ": ", snappedf(n / float(Engine.physics_ticks_per_second), .1), " s, ", snappedf(c.global_position.distance_to(p0 + j.mundo.local(Vector2.ZERO, 0) - o0), .1), " m, sobrou ", roundi(c.kmh), " km/h"); _tq(0, bt.freio[0] * esc, false); _tq(1, bt.acel[0] * esc, false)
+			for i in 12: await get_tree().physics_frame
+	for v: float in [20.0, 40.0, 70.0, 110.0, 160.0]:
+		c.colocar(R[2], ang); for i in 40: await get_tree().physics_frame
+		c.linear_velocity = -c.global_transform.basis.z * v / 3.6; _tq(0, bt.esq[0] * esc, true); var f0: Vector3 = c.global_transform.basis.z; var g1 := []
+		for i in int(1.5 * Engine.physics_ticks_per_second):
+			await get_tree().physics_frame
+			if i == int(.5 * Engine.physics_ticks_per_second) or i == int(1.0 * Engine.physics_ticks_per_second): g1.append(roundi(rad_to_deg(f0.angle_to(c.global_transform.basis.z))))
+		var w: float = absf(c.angular_velocity.y); print("GIRO a ", v, ": graus em 0,5s/1s ", g1, " raio ", snappedf(c.linear_velocity.length() / maxf(w, .001), .1), " m, saindo a ", roundi(c.kmh), " derrapa ", snappedf(c.derrap, .01), " up ", snappedf(c.global_transform.basis.y.y, .01)); _tq(0, bt.esq[0] * esc, false)
+		for i in 12: await get_tree().physics_frame
+	get_tree().quit()
 func _toque() -> void:
 	while not j.gps.pronto or j.carregando: await get_tree().process_frame
 	await get_tree().create_timer(1.0).timeout; var M = j.mapa_tela; var esc: Vector2 = get_viewport().get_screen_transform().get_scale(); var b: Vector2 = j.hud.botoes.mapa[0] if "botoes" in j.hud else Vector2(j.hud.size.x - 345, 64)
