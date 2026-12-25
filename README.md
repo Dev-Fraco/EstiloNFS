@@ -2,12 +2,13 @@
 
 Jogo de corrida em mapa aberto, estilo Need for Speed Underground 2, feito no **Godot 4.7.2** para Android. Projeto de aprendizado, sem publicação.
 
-## O que já tem (versão 0.7)
+## O que já tem (versão 0.8)
 - **Só a cidade de Quixadá**, em tamanho real (15 × 10 km), com o Açude do Cedro, a Galinha Choca e a chegada pela BR-122.
 - **1.358 comércios e serviços com nome real** na fachada mais próxima do ponto do cadastro, 22 postos com nome, 27 praças com o contorno do mapa e a linha do trem.
 - **Casas nas coordenadas reais**: cerca de 20 mil construções, com contorno, altura e cor do telhado reais. O cadastro (Overture/OpenStreetMap/Google/Microsoft) é conferido com satélite: o que o satélite não confirma sai, e o que falta entra. Portas, janelas e cor das paredes são geradas no estilo da região.
 - **Chão com a cor real** do satélite CBERS-4A (4 m por ponto) e viadutos com rampas suaves.
 - **Açude do Cedro** refeito a partir de fotos: barragem em curva no contorno real do mapa, piso de cerâmica, gradil, colunas com correntes, torre das comportas, sangradouro, Pedra Faladeira e a mata do lado de baixo. Dá para dirigir por cima. No menu, escolha **seco** (padrão) ou **com água**.
+- **Trechos conferidos com fotos de rua** (dezembro de 2025): estrada do Cedro (portal, bloquete, túnel de árvores), subida da barragem, chalé, Peixada Recanto, Boteco Meu Sertão, a rua do bairro sul e a rua de calçamento ao lado. No resto da cidade não há foto livre: posição, tamanho e telhado são reais, a fachada é aproximada.
 - **Casarões do Cedro**: galpões de pedra, chalé da administração, casarões e portal de entrada. As fachadas dos casarões são uma aproximação no estilo da época, não cópias.
 - **Pedra da Galinha Choca** em tamanho real, com cabeça, corpo e rabo nas posições do mapa.
 - Três pisos com aderência, som e poeira próprios:
@@ -49,6 +50,7 @@ Corridas (circuito, sprint, drag, drift) → garagem e personalização → carr
 ## Créditos
 Mapa © colaboradores do OpenStreetMap e Overture Maps Foundation (ODbL). Relevo SRTM/NASA. Texturas Poly Haven (CC0).
 Satélite CBERS-4A/WPM: INPE. Alturas: Google Open Buildings 2.5D Temporal (CC BY 4.0).
+Referência das ruas: 712 fotos do Panoramax, produção “Patricia UFBA”, CC BY-SA 4.0 (usadas só para observar; `tools/fotos_quixada.json` traz as posições delas, sob a mesma licença). Nenhuma foto está no jogo.
 
 Modelos de carros, Sketchfab, CC BY 4.0 (modificados: malha simplificada, rodas separadas, pintura trocável; escada adicionada ao Uno):
 

@@ -154,7 +154,7 @@ func _menu(cl: CanvasLayer) -> void:
 	_linha(vb, "cedro", "Cedro", func(_d): cedro_cheio = not cedro_cheio; _cedro(); _salvar())
 	_linha(h3, "escada", "Escada", func(_d): escada = not escada; carro.por_escada(escada); _salvar(), true)
 	var b := Button.new(); b.text = "DIRIGIR"; b.custom_minimum_size.y = 76; b.add_theme_font_size_override("font_size", 34); _estilo(b, Color(1, .60, .05), Color(.05, .05, .05)); b.pressed.connect(dirigir); vb.add_child(b); _rot()
-	var cr := Label.new(); cr.text = "Mapa: © OpenStreetMap, Overture Maps · Relevo: SRTM · Satélite: CBERS-4A/INPE · Alturas: Google Open Buildings (CC BY 4.0)\nCarros (CC BY 4.0, Sketchfab): B.M.A, egomes, Laerte.Hubaleque, soujagah,\nwinterborn, David_Holiday, Lexyc16, own.guest, DanielZhabotinsky"; cr.add_theme_font_size_override("font_size", 13); cr.modulate.a = .6; vb.add_child(cr)
+	var cr := Label.new(); cr.text = "Mapa: © OpenStreetMap, Overture Maps · Relevo: SRTM · Satélite: CBERS-4A/INPE · Alturas: Google Open Buildings (CC BY 4.0)\nReferência das ruas: Panoramax, Patricia UFBA (CC BY-SA 4.0)\nCarros (CC BY 4.0, Sketchfab): B.M.A, egomes, Laerte.Hubaleque, soujagah,\nwinterborn, David_Holiday, Lexyc16, own.guest, DanielZhabotinsky"; cr.add_theme_font_size_override("font_size", 13); cr.modulate.a = .6; vb.add_child(cr)
 func _estilo(b: Button, bg: Color, fg: Color) -> void:
 	for e in ["normal", "hover", "pressed"]: var s := StyleBoxFlat.new(); s.bg_color = bg.lightened(.12) if e == "hover" else bg.darkened(.2) if e == "pressed" else bg; s.set_corner_radius_all(6); b.add_theme_stylebox_override(e, s)
 	for e in ["font_color", "font_hover_color", "font_pressed_color", "font_focus_color"]: b.add_theme_color_override(e, fg)

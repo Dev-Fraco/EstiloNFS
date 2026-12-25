@@ -70,7 +70,7 @@ chunks=[k for k,m in zip(chunks,shapely.intersects(area,cb)) if m]; cset=set(chu
 allbox=shapely.box(*(np.array([[i*CS,j*CS,i*CS+CS,j*CS+CS] for i,j in chunks]).T)); ct=shapely.STRtree(allbox)
 
 # ---------------------------------------------------------------- relevo
-dem=np.vstack([np.hstack([np.fromfile(f'{D}/S{a}W{b}.hgt','>i2').reshape(3601,3601)[:3600,:3600] for b in('040','039')]) for a in('04','05')]).astype('f4')
+dem=np.vstack([np.hstack([np.fromfile(f'{D}/S{a}W{b}.hgt','>i2').reshape(3601,3601)[:3600,:3600] for b in('040','039')]) for a in('04','05','06')]).astype('f4')
 dem[dem<-50]=0   # S04 = lat -4..-3 ; S05 = lat -5..-4
 extra=np.repeat(dem[-1:],60,0); dem=np.vstack([dem,extra])
 gy,gx=np.gradient(ndi.gaussian_filter(dem,1.2),30.); slope=np.hypot(gx,gy)
@@ -250,7 +250,8 @@ for i in keep:
             seg=P[s:k+1]; s=k
             if len(seg)>1 and np.abs(seg[0]-seg[-1]).sum()+len(seg)>2.2: pieces.append(shapely.LineString(seg)); pr.append(rec[i]); orig.append(i)
 # caminho real da portaria ate a barragem, contornando a Pedra Faladeira
-_a=np.array(cedro.CAMINHO.coords); _p,_e=min(((k,e) for k,g in enumerate(pieces) for e in(0,-1)),key=lambda v:math.dist(pieces[v[0]].coords[v[1]],_a[0])); _a[0]=pieces[_p].coords[_e]; log('caminho do Cedro ligado na rua a',math.dist(_a[0],cedro.CAMINHO.coords[0])); _g=shapely.segmentize(shapely.LineString(_a),8); pieces.append(_g); pr.append(type(pr[_p])([6,TER,0,3.6,*pr[_p][4:]])); orig.append(orig[_p])
+_a=np.array(cedro.CAMINHO.coords); _p,_e=min(((k,e) for k,g in enumerate(pieces) for e in(0,-1)),key=lambda v:math.dist(pieces[v[0]].coords[v[1]],_a[0])); _a[0]=pieces[_p].coords[_e]; log('caminho do Cedro ligado na rua a',math.dist(_a[0],cedro.CAMINHO.coords[0])); _g=shapely.segmentize(shapely.LineString(_a),8); pieces.append(_g); pr.append(type(pr[_p])([6,ASF,7<<5,4.8,*pr[_p][4:]])); orig.append(orig[_p])
+exec(open(os.path.join(os.path.dirname(os.path.abspath(__file__)),'fotos_rua.py')).read()); pieces,pr,orig=pavimento()
 pieces=np.array(pieces); log('pedacos',len(pieces)); pt=shapely.STRtree(pieces); phw=np.array([p[3]/2 for p in pr])
 surfm=collections.Counter()
 for g,p in zip(pieces,pr): surfm[p[1]]+=g.length/1000
@@ -373,6 +374,7 @@ def abre(p,tipo,nome,W_,D_,rl=rl):   # o lugar livre mais perto do ponto real
             if max(alt)-min(alt)>2.5: continue
             f_=shapely.dwithin(shapely.points(bl[:,:2]),pol,1.) | (shapely.distance(shapely.points(bl[:,:2]),pol)<np.minimum(bl[:,3],bl[:,4])/2+1); bl=bl[~f_]
             postos.append(dict(t=tipo,x=round(c_[0],1),z=round(c_[1],1),a=round(math.atan2(-n_[0],-n_[1]),3),n=nome,y=round(max(alt),2))); return
+casas_foto()
 exec(open(os.path.join(os.path.dirname(os.path.abspath(__file__)),'quixada.py')).read())
 # ---------------------------------------------------------------- cercados e animais (interior)
 hts=dict(zip(chunks,H))
@@ -446,6 +448,7 @@ def _livre(p):
     s_=shapely.points(p); k_=cid(p); o_=(k_>=0)&~shapely.intersects(s_,PEG)&~shapely.dwithin(s_,CEDRO,3); a_,b_=pt.query(s_,predicate='dwithin',distance=9.); o_[a_[shapely.distance(s_[a_],pieces[b_])<phw[b_]+2.2]]=0
     d_,i_=cKDTree(bl[:,:2]).query(p,k=4); o_&=~(d_<np.hypot(bl[:,3],bl[:,4])[i_]/2+2).any(1); o_&=at(rk,p,np.maximum(k_,0))<.5; return o_
 _m=cedro.mata(rng,_F,_livre); _t=np.where(rng.random(len(_m))<.035,0,6); tr=np.vstack([tr[~((cedro.verde(tr[:,0],tr[:,1])>.5)&(cKDTree(_m).query(tr[:,:2])[0]<3))],np.column_stack([_m,_t,rng.integers(0,256,len(_m))])]); log('mata do Cedro',len(_m)); _s=t; log('vegetacao',len(tr),np.bincount(tr[:,2].astype(int)))
+tr=np.vstack([tr,arvores_foto()])
 lamps=[]
 for pj,(g,p) in enumerate(zip(pieces,pr)):
     if p[1]==TER or not p[2]&4 or p[0]>=6 or g.length<25: continue
@@ -454,7 +457,7 @@ for pj,(g,p) in enumerate(zip(pieces,pr)):
     while s<g.length-6:
         a=np.array(g.interpolate(s).coords[0]);b=np.array(g.interpolate(s+1).coords[0]);t_=b-a;n_=np.array([-t_[1],t_[0]])*sd_; q_=a+n_*(p[3]/2+.9)
         lamps.append([*q_,math.atan2(-n_[0],-n_[1])]); s+=38 if p[0]<=3 else 46
-lamps=np.array(lamps); lp=shapely.points(lamps[:,:2]); a_,b_=pt.query(lp,predicate='dwithin',distance=6.5); bb=shapely.distance(lp[a_],pieces[b_])<phw[b_]+.5; ok=np.ones(len(lamps),bool); ok[a_[bb]]=0; lamps=lamps[ok]; log('postes',len(lamps))
+lamps=np.vstack([lamps,postes_foto()]); lp=shapely.points(lamps[:,:2]); a_,b_=pt.query(lp,predicate='dwithin',distance=6.5); bb=shapely.distance(lp[a_],pieces[b_])<phw[b_]+.5; ok=np.ones(len(lamps),bool); ok[a_[bb]]=0; lamps=lamps[ok]; log('postes',len(lamps))
 
 # ---------------------------------------------------------------- grava
 _pp=shapely.STRtree([shapely.Point(o['x'],o['z']).buffer(17) for o in postos]); _k=np.ones(len(tr),bool); _k[_pp.query(shapely.points(tr[:,:2]),predicate='intersects')[0]]=0; tr=tr[_k]

@@ -67,7 +67,7 @@ func _materiais() -> void:
 	var gr := {g_cor = _tx("rocha_cor.jpg"), g_nor = _tx("rocha_nor.jpg"), g_mac = _tx("rocha_macro_cor.jpg"), g_rui = _tx("ruido.png")}
 	mats.terreno = _mat("terreno", gr.merged({t_sertao = _tx("sertao_cor.jpg"), n_sertao = _tx("sertao_nor.jpg"), t_pedrisco = _tx("pedrisco_cor.jpg"), t_urbano = _tx("concreto_cor.jpg"), t_lama = _tx("lama_cor.jpg"), n_lama = _tx("lama_nor.jpg"), t_areia = _tx("areia_cor.jpg")}))
 	var cl: Array = JSON.parse_string(FileAccess.get_file_as_string("res://data/chao_longe.json")); mats.longe = _mat("longe", gr.merged({t_chao = load("res://data/chao_longe.webp"), area = Vector4(cl[0], cl[1], cl[2], cl[3])})); mats.rocha = _mat("rocha", gr)
-	for e: Array in [["agua_pedra", 0, "rocha", Color.WHITE], ["seco", 1, "rocha", Color.WHITE], ["capa", 2, "concreto", Color.WHITE], ["torre", 0, "rocha", Color(1.5, 1.4, 1.2)], ["piso", 3, "concreto", Color.WHITE], ["galpao", 4, "rocha", Color.WHITE], ["chale", 10, "rocha", Color.WHITE], ["cantaria", 2, "concreto", Color(1.15, 1.1, 1.05)], ["telha", 5, "telha", Color.WHITE], ["caiado", 6, "reboco", Color(.86, .84, .78)], ["ocre", 6, "reboco", Color(.80, .62, .33)], ["madeira", 7, "", Color(.30, .19, .11)], ["madeira_azul", 7, "", Color(.13, .27, .36)], ["azul", 6, "reboco", Color(.10, .28, .55)], ["prata", 8, "", Color(.74, .75, .77)], ["ferro", 8, "", Color(.20, .18, .16)], ["coluna", 8, "", Color(.66, .65, .62)], ["poste", 8, "", Color(.52, .54, .56)], ["lampada", 9, "", Color.WHITE]]:
+	for e: Array in [["agua_pedra", 0, "rocha", Color.WHITE], ["seco", 1, "rocha", Color.WHITE], ["capa", 2, "concreto", Color.WHITE], ["torre", 0, "rocha", Color(1.5, 1.4, 1.2)], ["piso", 3, "concreto", Color.WHITE], ["galpao", 4, "rocha", Color.WHITE], ["chale", 10, "rocha", Color.WHITE], ["cantaria", 2, "concreto", Color(1.15, 1.1, 1.05)], ["telha", 5, "telha", Color.WHITE], ["caiado", 6, "reboco", Color(.86, .84, .78)], ["ocre", 6, "reboco", Color(.80, .62, .33)], ["amarelo", 6, "reboco", Color(.96, .74, .17)], ["vermelho", 6, "reboco", Color(.52, .07, .09)], ["terracota", 6, "reboco", Color(.62, .24, .13)], ["madeira_verde", 7, "", Color(.03, .30, .12)], ["madeira", 7, "", Color(.30, .19, .11)], ["madeira_azul", 7, "", Color(.13, .27, .36)], ["azul", 6, "reboco", Color(.10, .28, .55)], ["prata", 8, "", Color(.74, .75, .77)], ["ferro", 8, "", Color(.20, .18, .16)], ["coluna", 8, "", Color(.66, .65, .62)], ["poste", 8, "", Color(.52, .54, .56)], ["lampada", 9, "", Color.WHITE]]:
 		var pr := {tipo = e[1], cor = e[3]}
 		if e[2] != "": pr.tex = _tx(e[2] + "_cor.jpg"); pr.nor = _tx(e[2] + "_nor.jpg")
 		mats["c_" + e[0]] = _mat("cedro", pr)
@@ -79,7 +79,7 @@ func _materiais() -> void:
 		_mat("pista", {tex = _tx("asfalto_cor.jpg"), nor = _tx("asfalto_nor.jpg"), tipo = 0, camada = 3.0}),
 		_mat("pista", {tex = _tx("calcamento_cor.jpg"), nor = _tx("calcamento_nor.jpg"), tipo = 1, camada = 2.0}),
 		_mat("pista", {tex = _tx("terra_cor.jpg"), nor = _tx("terra_nor.jpg"), tipo = 2, camada = 1.0}),
-		_mat("pista", {tex = _tx("calcada_cor.jpg"), nor = _tx("calcada_nor.jpg"), tipo = 3, camada = 0.0})]
+		_mat("pista", {tex = _tx("concreto_cor.jpg"), nor = _tx("concreto_nor.jpg"), tipo = 3, camada = 0.0})]
 	for i in 7: mats["casa%d" % i] = _mat("casa", {reboco = _tx("reboco_cor.jpg"), reboco_n = _tx("reboco_nor.jpg"), descasca = _tx("descascado_cor.jpg"), tijolo = _tx("tijolo_cor.jpg"), tijolo_n = _tx("tijolo_nor.jpg"), telha = _tx("telha_cor.jpg"), telha_n = _tx("telha_nor.jpg"), fach = _tx("fachada_cor.png"), fach_n = _tx("fachada_nor.png"), tipo = i % 6})
 	mats.planta = _mat("planta", {folhas = _tx("folhas.png"), vento = 1.0, copa = 3.35})
 	mats.mata = _mat("planta", {folhas = _tx("folhas.png"), vento = .6, copa = 5.0})
@@ -90,6 +90,7 @@ func _materiais() -> void:
 func _prefabs() -> void:
 	for i in 7: malhas["casa%d" % i] = [_casa(i, true), _casa(i, false)]
 	for n in ["carnauba", "catingueira", "mandacaru", "juazeiro", "coqueiro", "moita", "mata", "mata_longe", "cerca", "poste", "boi", "bode", "cavalo"]:
+		if n == "poste": malhas[n] = _malha_poste(); continue
 		malhas[n] = _malha_glb(n, mats[n] if n in ["boi", "bode", "cavalo"] else mats.fixo if n in ["cerca", "poste", "mandacaru"] else mats.mata if n.begins_with("mata") else mats.planta)
 	# sombra da mata: so um volume opaco simples (a folha recortada na sombra custava 2/3 do quadro)
 	var es := SphereMesh.new(); es.radial_segments = 18; es.rings = 4; es.radius = 1.0; es.height = 2.0; var ae := es.get_mesh_arrays(); var ve: PackedVector3Array = ae[Mesh.ARRAY_VERTEX]
@@ -356,10 +357,12 @@ func _montar(k: Vector2i) -> void:
 	# vegetacao
 	var NT := ["carnauba", "catingueira", "mandacaru", "juazeiro", "coqueiro", "moita", "mata"]; var lt := [[], [], [], [], [], [], []]; var duros := PackedVector2Array()
 	for i in nt:
-		var p := o + i * 6; var ts := d.decode_u16(p + 4); var t := ts & 255; var sd := (ts >> 8) / 255.0
+		var p := o + i * 6; var ts := d.decode_u16(p + 4); var t := ts & 255; var sd := (ts >> 8) / 255.0; var grande := t == 7
+		if grande: t = 3 # arvores altas que fecham o tunel da estrada do Cedro
 		if fracao_mato < 1.0 and fmod(sd * 97.0, 1.0) > (fracao_mato if t != 6 else .6 if fracao_mato < .5 else 1.0): continue
-		var x := d.decode_u16(p) * sc; var z := d.decode_u16(p + 2) * sc; var a := sd * 40.0; var e2 := (.75 + .55 * fmod(sd * 13.7, 1.0)) * (1.5 if t == 5 else 1.0); var c := cos(a) * e2; var s := sin(a) * e2; var g := .8 + .4 * fmod(sd * 7.3, 1.0); var gr := g * (.92 + .16 * fmod(sd * 31.0, 1.0)); var ga := g
+		var x := d.decode_u16(p) * sc; var z := d.decode_u16(p + 2) * sc; var a := sd * 40.0; var e2 := (.75 + .55 * fmod(sd * 13.7, 1.0)) * (1.5 if t == 5 else 1.7 if grande else 1.0); var c := cos(a) * e2; var s := sin(a) * e2; var g := .8 + .4 * fmod(sd * 7.3, 1.0); var gr := g * (.92 + .16 * fmod(sd * 31.0, 1.0)); var ga := g
 		if t == 6: var tom := fmod(sd * 31.0, 1.0); e2 *= .92 + .35 * fmod(sd * 5.1, 1.0); c = cos(a) * e2; s = sin(a) * e2; g = .62 + .75 * tom; gr = .70 + .45 * tom; ga = .75 + .35 * fmod(sd * 3.7, 1.0)
+		if t == 3: g *= 1.16; gr *= 1.12 # nim e algaroba: verde claro, puxando para o amarelo
 		lt[t].append_array([c, 0.0, s, x, 0.0, e2, 0.0, h_bloco(H, x, z) - .08, -s, 0.0, c, z, g, gr, ga, sd])
 		if t != 5: duros.append(Vector2(x, z))
 	o += nt * 6; r.duros = duros
@@ -386,13 +389,13 @@ func _montar(k: Vector2i) -> void:
 		bi[t].append_array([c, 0.0, s, x, 0.0, 1.0, 0.0, h_bloco(H, x, z), -s, 0.0, c, z, g.r, g.g, g.b, sd / 255.0])
 	o += na * 8
 	for t in 3: _mm(r, ["boi", "bode", "cavalo"][t], malhas[["boi", "bode", "cavalo"][t]], bi[t])
-	var po := []; var lu := []; r.postes = PackedVector3Array()
+	var po := []; var lu := []; var topo := PackedVector3Array(); r.postes = PackedVector3Array()
 	for i in nl:
 		var p := o + i * 6; var x := d.decode_u16(p) * sc; var z := d.decode_u16(p + 2) * sc; var a := d.decode_u16(p + 4) * ANG; var y := h_bloco(H, x, z); var s := sin(a); var c := cos(a)
 		# o braco do poste (+y no Blender) vira -z no Godot: gira 180
 		po.append_array([-c, 0.0, -s, x, 0.0, 1.0, 0.0, y, s, 0.0, -c, z, 1.0, 1.0, 1.0, 0.0]); lu.append_array([1.0, 0.0, 0.0, x + s * 3, 0.0, 1.0, 0.0, h_bloco(H, clampf(x + s * 3, 0, CS), clampf(z + c * 3, 0, CS)) + .12, 0.0, 0.0, 1.0, z + c * 3, 1.0, 1.0, 1.0, 0.0])
-		duros.append(Vector2(x, z)); r.postes.append(Vector3(x + s * 1.7, y + 7.2, z + c * 1.7))
-	r.duros = duros; r.fios = _fios(r.postes)
+		duros.append(Vector2(x, z)); r.postes.append(Vector3(x + s * 1.7, y + 7.2, z + c * 1.7)); topo.append(Vector3(x, y + 8.75, z))
+	r.duros = duros; r.fios = _fios(topo)
 	o += nl * 6; _mm(r, "poste", malhas.poste, po); _mm(r, "luz", malhas.luz, lu)
 	# ruas
 	var S := [_novo(), _novo(), _novo(), _novo()]; r.vias = []
@@ -419,6 +422,25 @@ func _montar(k: Vector2i) -> void:
 		r.pistas.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, A); r.pistas.surface_set_material(r.pistas.get_surface_count() - 1, mats.pista[t])
 	trava.lock(); prontos.append(r); trava.unlock()
 
+## poste de concreto duplo T com cruzeta, isoladores e braco de luz, como nas ruas fotografadas (braco para -z)
+func _malha_poste() -> ArrayMesh:
+	var m := ArrayMesh.new(); var cc := StandardMaterial3D.new(); cc.vertex_color_use_as_albedo = true; cc.roughness = .92
+	for parte in 2:
+		var st := SurfaceTool.new(); st.begin(Mesh.PRIMITIVE_TRIANGLES)
+		var tronco := func(a: Vector3, b: Vector3, ra: Vector2, rb: Vector2, ux: Vector3, uz: Vector3, c: Color) -> void:
+			st.set_color(c); var A := []; for e: Vector2 in [Vector2(-1, -1), Vector2(1, -1), Vector2(1, 1), Vector2(-1, 1)]: A.append([a + ux * e.x * ra.x + uz * e.y * ra.y, b + ux * e.x * rb.x + uz * e.y * rb.y])
+			for i in 4:
+				var p: Array = A[i]; var q: Array = A[(i + 1) % 4]; var n: Vector3 = ((p[0] + q[0]) * .5 - a).slide((b - a).normalized()).normalized(); st.set_normal(n); for v: Vector3 in [p[0], p[1], q[1], p[0], q[1], q[0]]: st.add_vertex(v)
+			st.set_normal((b - a).normalized()); for v: Vector3 in [A[0][1], A[3][1], A[2][1], A[0][1], A[2][1], A[1][1]]: st.add_vertex(v)
+		var X := Vector3.RIGHT; var Z := Vector3.BACK; var con := Color(.40, .385, .355)
+		if parte == 0:
+			tronco.call(Vector3(0, -.5, 0), Vector3(0, 9.2, 0), Vector2(.15, .20), Vector2(.075, .10), X, Z, con)
+			tronco.call(Vector3(0, 8.72, -1.0), Vector3(0, 8.72, 1.0), Vector2(.05, .06), Vector2(.05, .06), X, Vector3.UP, con * .85)
+			for z: float in [-.8, .15, .8]: tronco.call(Vector3(0, 8.76, z), Vector3(0, 8.93, z), Vector2(.05, .05), Vector2(.03, .03), X, Z, Color(.16, .09, .06))
+			tronco.call(Vector3(0, 6.7, -.1), Vector3(0, 7.35, -1.5), Vector2(.03, .03), Vector2(.03, .03), X, Vector3.UP, Color(.45, .46, .47)); tronco.call(Vector3(0, 7.38, -1.4), Vector3(0, 7.42, -2.05), Vector2(.10, .05), Vector2(.12, .03), X, Vector3.UP, Color(.30, .31, .32))
+		else: tronco.call(Vector3(0, 7.33, -1.55), Vector3(0, 7.35, -2.0), Vector2(.08, .01), Vector2(.09, .01), X, Vector3.UP, Color.WHITE)
+		st.commit(m); m.surface_set_material(parte, cc if parte == 0 else mats.c_lampada)
+	return m
 func _fios(P: PackedVector3Array) -> ArrayMesh:
 	var V := PackedVector3Array()
 	for i in P.size() - 1:
@@ -427,9 +449,9 @@ func _fios(P: PackedVector3Array) -> ArrayMesh:
 			var d := P[i].distance_to(P[k])
 			if d < 20 or d > 62: continue
 			var lt := Vector3(P[k].z - P[i].z, 0, P[i].x - P[k].x) / d
-			for f: Array in [[-.7, .75], [0.0, .78], [.7, .75], [0.0, -.9]]:
+			for f: Array in [[-.8, .16], [.15, .16], [.8, .16], [.12, -1.5], [-.12, -2.1], [.13, -2.3], [.12, -2.55]]:
 				var ant: Vector3 = P[i] + lt * f[0] + Vector3.UP * f[1]
-				for q in range(1, 6): var t := q / 5.0; var at: Vector3 = P[i].lerp(P[k], t) + lt * f[0] + Vector3.UP * (f[1] - 4.0 * .55 * t * (1 - t)); var e := Vector3(0, .022, 0); V.append_array([ant - e, ant + e, at + e, ant - e, at + e, at - e]); ant = at
+				for q in range(1, 6): var t := q / 5.0; var at: Vector3 = P[i].lerp(P[k], t) + lt * f[0] + Vector3.UP * (f[1] - 4.0 * (.55 if f[1] > 0.0 else .8) * t * (1 - t)); var e := Vector3(0, .022, 0); V.append_array([ant - e, ant + e, at + e, ant - e, at + e, at - e]); ant = at
 			break
 	if V.is_empty(): return null
 	var A := []; A.resize(Mesh.ARRAY_MAX); A[Mesh.ARRAY_VERTEX] = V; var m := ArrayMesh.new(); m.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, A); m.surface_set_material(0, mats.fio); return m
@@ -598,7 +620,7 @@ func _montar_capim(k: Vector2i, H: PackedFloat32Array, cores: PackedColorArray, 
 		if t > (.25 + man * .85) * (1 - c.r * .82) * (1 - c.g) * (1 - c.b * .72) * (1 - c.a * .9): continue
 		var ruim := false
 		for s: Array in segs: if p.distance_to(Geometry2D.get_closest_point_to_segment(p, s[0], s[1])) < s[2]: ruim = true; break
-		if ruim: continue
+		if ruim or (marcos_piso.is_valid() and marcos_piso.call(w, h_bloco(H, p.x, p.y) + .5)): continue
 		for h: Array in cas: var q: Vector2 = (p - h[0]).rotated(h[1]); if absf(q.x) < h[2] and absf(q.y) < h[3]: ruim = true; break
 		if ruim: continue
 		var a := rg.randf() * TAU; var e := rg.randf_range(.55, 1.15); var y := e * rg.randf_range(.45, .85); var g := rg.randf_range(.8, 1.15); var vd := smoothstep(.35, .8, man)

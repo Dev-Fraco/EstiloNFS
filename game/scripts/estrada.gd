@@ -89,7 +89,7 @@ func _posto(no: Node3D, o: Dictionary) -> void:
 	_cx(no, Vector3(12, 3.5, 5), Vector3(-2, 1.75, -7.3), M.branco, true); _cx(no, Vector3(12.1, .7, 5.1), Vector3(-2, 3.3, -7.3), c); _cx(no, Vector3(8, 2.1, .1), Vector3(-2, 1.25, -4.78), M.vidro); _tx(no, "CONVENIÊNCIA", Vector3(-2, 3.3, -4.7), .5)
 	_cx(no, Vector3(2.3, 6.2, .35), Vector3(12, 3.1, 8.5), c, true); for q in 3: _cx(no, Vector3(1.9, .8, .4), Vector3(12, 1.5 + q * 1.0, 8.5), M.preto); _tx(no, ["5,49", "4,29", "6,19"][q], Vector3(12, 1.5 + q * 1.0, 8.72), .55, Color(1, .8, .2))
 	_tx(no, nm.to_upper().replace(" ", "\n") if nm.length() < 16 else "POSTO", Vector3(12, 5.2, 8.7), .42); _tx(no, nm.to_upper(), Vector3(-2, 5.3, 7.32), minf(.6, 15.0 / maxf(nm.length(), 1)))
-const CORES := {verde = [Color(.02, .30, .12), Color.WHITE], azul = [Color(.03, .13, .42), Color.WHITE], verm = [Color(.62, .04, .03), Color(1, .95, .75)], amar = [Color(.93, .66, .05), Color(.08, .06, .05)], rosa = [Color(.60, .10, .34), Color.WHITE], branco = [Color(.86, .85, .81), Color(.10, .13, .30)], itau = [Color(.90, .40, .03), Color(.03, .08, .35)], bb = [Color(.95, .80, .05), Color(.03, .13, .45)], caixa = [Color(.02, .22, .55), Color(1, .62, .1)]}
+const CORES := {preto = [Color(.03, .03, .035), Color.WHITE], verde = [Color(.02, .30, .12), Color.WHITE], azul = [Color(.03, .13, .42), Color.WHITE], verm = [Color(.62, .04, .03), Color(1, .95, .75)], amar = [Color(.93, .66, .05), Color(.08, .06, .05)], rosa = [Color(.60, .10, .34), Color.WHITE], branco = [Color(.86, .85, .81), Color(.10, .13, .30)], itau = [Color(.90, .40, .03), Color(.03, .08, .35)], bb = [Color(.95, .80, .05), Color(.03, .13, .45)], caixa = [Color(.02, .22, .55), Color(1, .62, .1)]}
 var _cor_m := {}
 ## letreiro com o nome real, na fachada certa. o.m = casa ja tem marquise e caixa de letreiro
 func _loja(no: Node3D, o: Dictionary) -> void:
@@ -99,6 +99,20 @@ func _loja(no: Node3D, o: Dictionary) -> void:
 	if o.g: _cx(no, Vector3(.14, 1.5, .14), Vector3(0, o.h + 1.5, -.3), M.branco); _cx(no, Vector3(.9, .14, .14), Vector3(0, o.h + 1.75, -.3), M.branco); w = minf(o.w * .8, nm.length() * .3 + .4)
 	else: _cx(no, Vector3(w, al, .10), Vector3(0, y, z), _cor_m[o.c]).visibility_range_end = 170
 	_tx(no, nm, Vector3(0, y, z + .06), minf(al * .62, w / maxf(nm.length(), 1) * 1.35), Color(.12, .12, .14) if o.g else c[1], 110)
+## portal da estrada do Cedro (foto de 2025): pilares com base de pedra e arco abatido com telha
+func _portal(no: Node3D, o: Dictionary) -> void:
+	if not _cor_m.has("cal"): _cor_m.cal = _mt(Color(.80, .77, .69), .9); _cor_m.telha = _mt(Color(.40, .19, .11), .9); _cor_m.pedra = _mt(Color(.25, .235, .215), .95)
+	var v: float = o.w * .5 + 1.5; var n := 14
+	for s: float in [-1.0, 1.0]:
+		_cx(no, Vector3(1.25, 3.2, 1.3), Vector3(s * v, .6, 0), _cor_m.pedra, true); _cx(no, Vector3(1.05, 3.2, 1.1), Vector3(s * v, 3.7, 0), _cor_m.cal, true); _cx(no, Vector3(1.4, .3, 1.35), Vector3(s * v, 5.2, 0), _cor_m.cal)
+		_cx(no, Vector3(.12, .9, 7.0), Vector3(s * (v + .3), .45, -4.0), _cor_m.cal, true)
+	for i in n:
+		var x := (float(i) + .5) / n * 2.0 - 1.0; var y := 5.55 + .95 * (1.0 - x * x); var dx := (v + .9) * 2.0 / n; var inc := atan2(-1.9 * x, v + .9)
+		var b := _cx(no, Vector3(dx * 1.06, .85, .95), Vector3(x * (v + .9), y, 0), _cor_m.cal); b.rotation.z = inc; var t := _cx(no, Vector3(dx * 1.06, .14, 1.55), Vector3(x * (v + .9), y + .50, 0), _cor_m.telha); t.rotation.z = inc
+func _aviso(no: Node3D, o: Dictionary) -> void:
+	for s: float in [-.8, .8]: _cx(no, Vector3(.08, 2.2, .08), Vector3(s, 1.1, -.05), M.zinco)
+	_cx(no, Vector3(2.1, 1.25, .05), Vector3(0, 1.75, 0), M.branco); _cx(no, Vector3(2.04, 1.19, .05), Vector3(0, 1.75, .006), M.azul)
+	for i in o.l.size(): _tx(no, o.l[i], Vector3(0, 2.12 - i * .36, .04), .24)
 ## praca: piso, canteiros com meio-fio, arvores, bancos e postes
 func _praca(no: Node3D, o: Dictionary) -> void:
 	var b := no.position.y; var alt := func(x: float, z: float) -> float: return mundo.altura(Vector2(o.x + x, o.z + z)) - b

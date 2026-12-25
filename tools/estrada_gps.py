@@ -99,7 +99,7 @@ for k,g in enumerate(pieces):
             if len(L_)>2: E_.append(dict(t='muro',x=round(L_[0][0],1),z=round(L_[0][1],1),p=np.round(L_,1).tolist()))
             L_=[]
     if len(L_)>2: E_.append(dict(t='muro',x=round(L_[0][0],1),z=round(L_[0][1],1),p=np.round(L_,1).tolist()))
-E_+=LOJAS+pracas()+trilhos(); E_=[o for o in E_ if (math.floor(o['x']/CS),math.floor(o['z']/CS)) in cset]
+E_+=portal_foto()+[dict(t='loja',x=-5508.4,z=1127.1,a=-1.84,n='Peixada Recanto',w=5.5,h=3.7,c='preto',m=0,g=0),dict(t='loja',x=-5493.4,z=1024.4,a=.05,n='Boteco Meu Sertão',w=7.5,h=3.4,c='preto',m=0,g=0)]+LOJAS+pracas()+trilhos(); E_=[o for o in E_ if (math.floor(o['x']/CS),math.floor(o['z']/CS)) in cset]
 log('objetos da estrada',collections.Counter(o['t'] for o in E_))
 agua=[]
 for g in [CEDRO]+[g for g,s in water if g.area>120000]+OCEAN:

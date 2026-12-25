@@ -245,6 +245,41 @@ def predio(m,c,L,D,ang,y,hp,sobe,sup,mad,vl,vd,oitao='duas',C=(1,1,1),alp=(),mol
         for k in range(nc): p=Q(-LL/2+.2+(LL-.4)*k/(nc-1),prof-.1,.1); m.caixa(sup if sup!='galpao' else 'caiado',p,e1*.17,e2*.17,y0_-.35,C); m.caixa(mold,p+[0,y0_-.42,0],e1*.25,e2*.25,.16)
         m.caixa('madeira',Q(0,prof-.1,y0_-.28),e1*(LL/2),e2*.09,.16,(.6,.5,.45),'xXzZy')
 def fileira(L,n,w,h,sill=0.,tp='janela',porta=()): return [(('porta',(k+.5)*L/n,w*1.15,2.75,0.) if k in porta else (tp,(k+.5)*L/n,w,h,sill)) for k in range(n)]
+def rancho(m,c,L,D,ang,y,sup,h,mureta=False):
+    """galpao aberto de bar: esteios de madeira, telha de barro e mureta"""
+    u,w=eixos(ang); c=np.array([c[0],y,c[1]]); telhado(m,c,u,w,L,D,h,D*.2,4 if mureta else 2,.7); m.caixa('capa',c-[0,2.5,0],u*(L/2+.3),w*(D/2+.3),2.6); n=max(3,round(L/3)+1)
+    for s in(-1,1):
+        for k in range(n): m.caixa('madeira' if mureta else sup,c+u*((k/(n-1)-.5)*(L-.3))+w*s*(D/2-.15),u*.11,w*.11,h+.05,(.7,.6,.5) if mureta else (1,1,1))
+        if mureta: m.caixa(sup,c+w*s*(D/2-.15)+[0,.1,0],u*L/2,w*.09,.95); m.caixa(sup,c+u*s*(L/2-.1)+[0,.1,0],u*.09,w*(D/2-(.9 if s>0 else 0)),.95)
+    for k in range(int(L//3)):   # mesas
+        for s in(-1,1): t=c+u*((k+.7)*3-L/2)+w*s*D*.22; m.caixa('madeira',t+[0,.78,0],u*.45,w*.45,.05); m.caixa('madeira',t+[0,.1,0],u*.05,w*.05,.7)
+    if not mureta: e=c-w*(D/2-.1); m.caixa(sup,e+[0,.1,0],u*L/2,w*.1,h-.1)
+def chale(m,c,L,D,ang,y):
+    """Chale da Comissao: amarelo, molduras e cunhais brancos, folhas verdes de veneziana, platibanda com vasos e frontao em volutas"""
+    u,w=eixos(ang); c=np.array([c[0],y,c[1]]); hp=4.4; pb=1.05; am,br,ve='amarelo','caiado','madeira_verde'
+    for s in(-1,1):
+        for e1,e2,LL,DD,ponta in((u,w*s,L,D,False),(w,u*s,D,L,True)):
+            a=c-e1*LL/2+e2*DD/2; b=c+e1*LL/2+e2*DD/2; T=lambda p,q,z=0.,a=a,e1=e1,e2=e2:a+e1*p+e2*z+np.array([0,q,0]); ct=shapely.box(0,-2.5,LL,hp+pb); n=3 if ponta else 6; xs=[(k+.5)*LL/n for k in range(n)]
+            vv=[abre('porta',x,1.15,2.9) if not(ponta) and k in(1,4) else abre('janela',x,1.05,2.45,.45) for k,x in enumerate(xs) if not(ponta and k==1)]; parede(m,am,a,b,e2,ct,vv,ve,mold=br); fu=shapely.union_all([v[1].buffer(.2,join_style=2) for v in vv])
+            for y0,y1,z in((-2.5,.38,.09),(2.35,2.62,.05),(hp-.42,hp-.30,.10),(hp-.16,hp+.02,.20),(hp+.02,hp+.12,.30),(hp+pb-.16,hp+pb,.14)):   # embasamento, faixa e cornijas
+                f=shapely.box(-z,y0,LL+z,y1); f=f.difference(fu) if y0<3 else f; m.poli(br,f,lambda p,q,z=z:T(p,q,z),e2)
+                if y0>=2: m.quad(br,T(-z,y0,0),T(LL+z,y0,0),T(LL+z,y0,z),T(-z,y0,z),(0,-1,0)); m.quad(br,T(-z,y1,0),T(LL+z,y1,0),T(LL+z,y1,z),T(-z,y1,z),(0,1,0))
+            m.quad(br,T(0,hp+pb,.14),T(LL,hp+pb,.14),T(LL,hp+pb,-.35),T(0,hp+pb,-.35),(0,1,0)); m.quad(am,T(0,hp-.2,-.35),T(LL,hp-.2,-.35),T(LL,hp+pb,-.35),T(0,hp+pb,-.35),-e2)
+            for x in(.32,LL-.32): m.caixa(br,T(x,-2.5,.0),e1*.36,e2*.13,hp+pb+2.62)
+            m.torno(br,T(0,hp+pb+.1,-.1),[(.34,0),(.34,.15),(.15,.22),(.13,.42),(.34,.62),(.42,.80),(.40,.88),(.20,.95),(.12,1.08),(0,1.12)],10)
+            if ponta:   # corpo central saliente com a porta, cunhais denteados e frontao
+                x0,x1,z=LL/2-1.65,LL/2+1.65,.55; po=[abre('porta',1.65,1.3,3.05)]; parede(m,am,T(x0,0,z),T(x1,0,z),e2,shapely.box(0,-2.5,3.3,hp+pb),po,ve,mold=br)
+                for x,d in((x0,-1),(x1,1)):
+                    m.quad(am,T(x,-2.5,0),T(x,-2.5,z),T(x,hp+pb,z),T(x,hp+pb,0),e1*d)
+                    for k in range(10): r=.30 if k%2 else .20; m.caixa(br,T(x-d*(r-.05),.42+k*.40,z-.1),e1*r,e2*.16,.34)
+                    m.caixa(br,T(x-d*.24,hp+.1,z-.1),e1*.28,e2*.18,pb+.12); m.torno(br,T(x-d*.24,hp+pb+.2,z-.1),[(.28,0),(.28,.12),(.13,.18),(.11,.36),(.30,.55),(.36,.7),(.17,.82),(0,.98)],10)
+                for y0,y1,q in((hp-.16,hp+.02,.20),(hp+.02,hp+.12,.30),(hp+pb-.16,hp+pb,.14)): m.caixa(br,T(LL/2,y0,z/2),e1*(1.65+q),e2*(z/2+q),y1-y0)
+                P0=Point(LL/2,hp+pb+.05); fr=shapely.affinity.scale(P0.buffer(1.),1.25,.95).intersection(shapely.box(0,hp+pb-.02,LL,99)).difference(shapely.affinity.translate(P0,0,.62).buffer(.36)).difference(shapely.box(LL/2-.2,hp+pb+.6,LL/2+.2,99)); m.poli(br,fr,lambda p,q:T(p,q,z+.05),e2); m.poli(br,fr,lambda p,q:T(p,q,z-.25),-e2)
+                for g in shapely.get_parts(fr):
+                    X=np.array(g.exterior.coords)
+                    for p,q in zip(X,X[1:]): d=np.array([-(q-p)[1],(q-p)[0]]); d=-d if g.contains(Point((p+q)/2+d/max(np.hypot(*d),1e-6)*.01)) else d; m.quad(br,T(*p,z+.05),T(*q,z+.05),T(*q,z-.25),T(*p,z-.25),e1*d[0]+np.array([0,d[1],0]))
+                for k in range(3): m.caixa('capa',T(LL/2,-2.5,z+.25+.32*(2-k)/1),e1*(2.4-.3*k),e2*.35,2.5-.36+.17*k)
+    m.caixa('cantaria',c+[0,hp-.25,0],u*(L/2-.3),w*(D/2-.3),.12,(1,1,1),'Y')
 def casaroes(m):
     P=PATIO; G=lambda k:(CASAS[k][0],CASAS[k][1],CASAS[k][2],CASAS[k][3])
     # galpoes de pedra das oficinas e do almoxarifado da obra (1890-1906)
@@ -254,11 +289,13 @@ def casaroes(m):
     # casaroes de moradia dos engenheiros: alvenaria caiada, alpendre e telha de barro
     c,L,D,a=G('casarao1'); fr=fileira(L,7,1.1,2.1,.9,porta=(1,3,5)); la=fileira(D,5,1.1,2.1,.9); predio(m,c,L,D,a,P+.6,4.3,3.0,'ocre','madeira_azul',[fr,fr],[la,la],'quatro',alp=(('-w',2.8),('w',2.8)),mold='caiado')
     c,L,D,a=G('casarao2'); fr=fileira(L,11,1.05,2.1,.9,porta=(2,5,8)); la=fileira(D,3,1.1,2.1,.9); predio(m,c,L,D,a,P+.5,4.2,2.6,'caiado','madeira_azul',[fr,fr],[la,la],'quatro',alp=(('-w',3.0),),mold='ocre')
-    for k in('casa1','casa2'): c,L,D,a=G(k); y=P+.3 if k=='casa1' else CRISTA-.6; predio(m,c,L,D,a,y,3.2,1.7,'caiado','madeira_azul',[fileira(L,4,1.,1.4,1.,porta=(1,)),fileira(L,4,1.,1.4,1.)],[[('janela',D/2,1.,1.4,1.)]]*2,'duas',alp=(('w' if k=='casa1' else '-w',2.6),),mold='ocre')
+    # Peixada Recanto (amarela de barra vermelha) e Boteco Meu Sertao (aberto, mureta de tijolo), como nas fotos de 2025
+    c,L,D,a=G('casa1'); y=P+.3; predio(m,c,L,D,a,y,3.0,1.2,'amarelo','madeira',[[v+(() if v[0]=='porta' and 0 else (False,)) for v in fileira(L,4,1.5,1.3,1.1,porta=(2,))],[v+(False,) for v in fileira(L,4,1.5,1.3,1.1,porta=(1,))]],[[('janela',D/2,2.4,1.3,1.1,False)]]*2,'duas',mold='caiado'); u,w=eixos(a); q=np.array([c[0],y,c[1]])
+    for s in(-1,1): m.caixa('vermelho',q+w*s*(D/2+.03)+[0,.75,0],u*(L/2+.05),w*.03,.32); m.caixa('vermelho',q+u*s*(L/2+.03)+[0,.75,0],u*.03,w*(D/2+.05),.32)
+    rancho(m,(-5514.,1111.),15.,5.,65.7,P-.1,'amarelo',2.3)
+    c,L,D,a=G('casa2'); rancho(m,c,L,D,a,CRISTA-.6,'terracota',2.7,True)
     # antigo chale da administracao, no alto do morro da ponta da barragem (hoje restaurante): fachada em coroa com pinaculos
-    y=TOPO_MORRO; fr=fileira(18,6,1.05,2.0,.9,porta=(1,4)); po=[('porta',3.75,1.35,2.8),('janela',1.5,.9,1.9,.9),('janela',6.,.9,1.9,.9),('janela',3.75,.9,.9,4.5)]
-    predio(m,(-5167.6,790.6),18,7.5,128.9-180,y+.35,3.9,2.5,'chale','madeira_azul',[fr,fr],[po,po],'coroa',mold='caiado',alp=())
-    predio(m,(-5173.6,803.4),9.,6.,12.5,y+.2,3.2,1.6,'chale','madeira_azul',[fileira(9,3,1.,1.8,.9),fileira(9,3,1.,1.8,.9,porta=(1,))],[[('janela',3.,1.,1.7,.9)]]*2,'duas',mold='caiado')
+    y=TOPO_MORRO; chale(m,(-5167.6,790.6),18.,9.,128.9-180,y+.35)
     def quiosque(c,r,n,y,az):
         q=np.array([c[0],y,c[1]]); m.torno('capa',q-[0,3,0],[(r+.3,0),(r+.3,3.15),(0,3.16)],n)
         for k in range(n): a=k*math.tau/n; m.torno('caiado',q+[math.cos(a)*r*.9,.1,math.sin(a)*r*.9],[(.14,0),(.12,2.5)],6)
@@ -270,20 +307,12 @@ def casaroes(m):
     for a in(-3.2,0,3.2):
         for b in(-2.2,2.2): m.caixa('caiado',c+u*a+w*b,u*.13,w*.13,2.75)
     # terraco de lajes e escadaria ingreme da crista ate o chale
-    m.caixa('capa',(-5160.5,y-2.,797.5),np.array([8.5,0,5.5]),np.array([-4.5,0,7.]),2.12)
+    _u,_w=eixos(128.9-180); m.caixa('capa',np.array([-5167.6,y-3.6,790.6])-_u*5.2,_u*13.6,_w*9.,3.72,(.50,.49,.47))
     a=np.array([-5178.,CRISTA,799.2]); b=np.array([-5170.5,y+.1,808.6]); n=36; d=(b-a)/n; h=np.array([d[0],0,d[2]]); l=np.array([-h[2],0,h[0]]); l=l/np.linalg.norm(l)
     for k in range(n): m.caixa('capa',a+d*k+[0,-1.6,0],h*.62,l*1.1,1.6+d[1],(1,1,1),'xXzZY')
     for s in(-1,1):
         for k in range(0,n+1,4): m.torno('prata',a+d*k+l*s*1.05,[(.035,0),(.035,1.0)],5)
         p,q=a+l*s*1.05+[0,1.0,0],b+l*s*1.05+[0,1.0,0]; v=np.array([0,.03,0]); m.quad('prata',p-v,q-v,q+v,p+v,l); m.quad('prata',p-v,q-v,q+v,p+v,-l)
-    # portal de entrada do acude: dois pilares e arco abatido
-    c=np.array([-5383.,PATIO-1.,1165.5]); e=np.array([0,0,1.]); t=np.array([1.,0,0])
-    ar=shapely.box(-5.4,0,5.4,6.4).difference(shapely.box(-3.7,-1,3.7,4.4).union(shapely.affinity.scale(Point(0,4.4).buffer(3.7),1,.36))); 
-    for s in(-1,1): m.poli('caiado',ar,lambda u,v,s=s:c+e*u+t*s*.45+np.array([0,v,0]),t*s)
-    X=np.array(ar.exterior.coords); cc=np.array([0,3.])
-    for p,q in zip(X,X[1:]): 
-        d=np.array([-(q-p)[1],(q-p)[0]]); mid=(p+q)/2; d=d if not ar.contains(Point(mid+d/np.hypot(*d)*.02)) else -d; m.quad('caiado',c-t*.45+e*p[0]+[0,p[1],0],c-t*.45+e*q[0]+[0,q[1],0],c+t*.45+e*q[0]+[0,q[1],0],c+t*.45+e*p[0]+[0,p[1],0],e*d[0]+np.array([0,d[1],0]))
-    m.caixa('capa',c+[0,6.4,0],t*.6,e*5.6,.22,(1,1,1),'xXzZYy'); [pinaculo(m,c+e*z+[0,6.6,0]) for z in(-5.,5.)]
 
 # ------------------------------------------------------------------ monolitos
 def rocha(m,nome,x0,x1,z0,z1,y0,y1,st,campo,rug=1.,sem=3,capa=14.):
