@@ -22,7 +22,7 @@ def q(s):
     d['g']=proj(shapely.from_wkb(d.pop('geometry'))); return d
 
 # ---------------------------------------------------------------- ruas
-R=q(f"select geometry,class cls,names.primary nm,road_surface sf,road_flags fl,access_restrictions ar,routes rt from '{D}/seg.parquet' where subtype='road' and class in ('motorway','trunk','primary','secondary','tertiary','residential','living_street','unclassified','service','track','unknown')")
+R=q(f"select geometry,class cls,names.primary nm,road_surface sf,road_flags fl,access_restrictions ar,routes rt,speed_limits sl,level_rules lr from '{D}/seg2.parquet' where subtype='road' and class in ('motorway','trunk','primary','secondary','tertiary','residential','living_street','unclassified','service','track','unknown')")
 nR=len(R['g']); log('ruas',nR)
 pen={'motorway':.55,'trunk':.55,'primary':.8,'secondary':1.1}
 oneway=[any(a['access_type']=='denied' and a['when'] and a['when']['heading']=='backward' and not a['when']['using'] and not a['when']['mode'] and not a['when']['vehicle'] for a in (x or [])) for x in R['ar']]
@@ -107,6 +107,17 @@ CID={'motorway':0,'trunk':0,'primary':1,'secondary':2,'tertiary':3,'residential'
 ASF,CAL,TER=0,1,2
 mid=np.array([shapely.get_coordinates(R['g'][i].interpolate(.5,normalized=True))[0] for i in keep]); dens=density(mid[:,0],mid[:,1]); nn=noise(mid[:,0],mid[:,1])
 isF=mid[:,1]<lz(-3.90)
+refs={i:[x['ref'] or '' for x in (R['rt'][i] or [])] for i in keep}
+par_=[i for i in keep if oneway[i] and R['cls'][i] in('trunk','motorway','primary','secondary')]; pg=np.array([R['g'][i] for i in par_]); ptp=shapely.STRtree(pg)
+def sepw(i):   # espaco livre ate a pista paralela mais proxima
+    g=R['g'][i]; b=99.
+    for t in(.25,.5,.75):
+        p=g.interpolate(t,normalized=True); a=np.array(g.interpolate(max(g.length*t-3,0)).coords[0]); e=np.array(g.interpolate(min(g.length*t+3,g.length)).coords[0]); d=(e-a)/max(np.linalg.norm(e-a),.01)
+        for k in ptp.query(p.buffer(16)):
+            if par_[k]==i or g.touches(pg[k]) or g.crosses(pg[k]): continue
+            q=np.array(pg[k].interpolate(pg[k].project(p)).coords[0])-np.array(p.coords[0]); L=np.linalg.norm(q)
+            if 4<L<16 and abs(q@d)<L*.35: b=min(b,L-.8)
+    return b
 rec={}
 for k,i in enumerate(keep):
     s=R['sf'][i][0]['value'] if R['sf'][i] else None; cl=R['cls'][i]; dn=dens[k]
@@ -124,16 +135,103 @@ for k,i in enumerate(keep):
     if t==TER: w=min(w,6.2)
     if oneway[i] and cl in('trunk','primary','motorway'): w=min(w,9.)
     urban=dn>=30
-    lk=any('is_bridge' in f['values'] for f in (R['fl'][i] or []))
-    rec[i]=(CID[cl],t,(1 if oneway[i] else 0)|(2 if i in isroute else 0)|(4 if urban else 0)|(8 if lk else 0),w)
+    lk=any('is_bridge' in f['values'] for f in (R['fl'][i] or [])); alca=any('is_link' in f['values'] for f in (R['fl'][i] or [])); pf=1 if oneway[i] else 0
+    # secao transversal: BR-116 dupla (2x3,6 m + acostamento), BR-116 simples (2x3,6 + 2x2,4), BR-122 estreita sem acostamento
+    if alca: w=5.6
+    elif cl in('trunk','motorway'):
+        br=refs[i]; km=rl.project(R['g'][i].interpolate(.5,normalized=True))/1000; perto=rl.distance(R['g'][i].interpolate(.5,normalized=True))<60
+        if oneway[i]: pf,w=2,min(10.4,max(7.4,sepw(i)))
+        elif 'BR-122' in br or (perto and km>73): pf,w=4,7.6
+        elif 'BR-116' in br or perto: pf,w=3,12.
+    elif oneway[i] and cl in('primary','secondary'): w=min(w,max(6.4,sepw(i)))
+    vel=[x['max_speed']['value'] for x in (R['sl'][i] or []) if x['max_speed'] and not x['when']]; vel=int(vel[0]) if vel else 0
+    rec[i]=(CID[cl],t,(1 if oneway[i] else 0)|(2 if i in isroute else 0)|(4 if urban else 0)|(8 if lk else 0)|(pf<<5),w,vel)
+# ---------------------------------------------------------------- viadutos e pontes reais (trecho e nivel vindos do mapa)
+from shapely.ops import substring
+pont=[]   # (via, geometria do trecho, a, b, nivel)
+for i in keep:
+    for f in (R['fl'][i] or []):
+        if 'is_bridge' in f['values']:
+            a,b=f['between'] or (0.,1.); nv=1
+            for l in (R['lr'][i] or []):
+                la,lb=l['between'] or (0.,1.)
+                if la<=(a+b)/2<=lb: nv=max(1,l['value'])
+            g=R['g'][i]; pont.append((i,substring(g,a,b,normalized=True),a*g.length,b*g.length,nv))
+kg=np.array([R['g'][i] for i in keep]); kt=shapely.STRtree(kg); rail=q(f"select geometry,class cls from '{D}/seg2.parquet' where subtype='rail'"); rt_=shapely.STRtree(rail['g'])
+def nivel(i,p):
+    for k,g,a,b,nv in pont_i.get(i,[]):
+        s=R['g'][i].project(p)
+        if a-1<=s<=b+1: return nv
+    return 0
+pont_i=collections.defaultdict(list)
+for t in pont: pont_i[t[0]].append(t)
+alvo=[];ancora=set();rio=[]
+for i,g,a,b,nv in pont:
+    mx=0
+    for k in kt.query(g,predicate='intersects'):
+        o=keep[k]
+        if o==i: continue
+        x=g.intersection(kg[k])
+        for c_ in shapely.get_parts(x):
+            c_=c_.centroid
+            if min(math.dist(c_.coords[0],e) for e in (R['g'][i].coords[0],R['g'][i].coords[-1],kg[k].coords[0],kg[k].coords[-1]))<1.5: continue
+            nb=nivel(o,c_)
+            if nb<nv:
+                mx=max(mx,nv)
+                if nb==0: [ancora.add(tuple(v)) for v in coords[o] if math.dist(v,c_.coords[0])<160]
+    if len(rt_.query(g,predicate='intersects')): mx=max(mx,nv)
+    if mx: alvo.append((i,a,b,6.1*mx))
+    elif g.length>14: rio.append((i,g))
+log('viadutos',len(alvo),'pontes sobre rio',len(rio))
+# rampas: a altura desce 6,5% ao longo da rede; vias que passam por baixo ficam no chao
+zona=shapely.union_all([R['g'][i].buffer(260) for i,*_ in alvo]) ; shapely.prepare(zona); G_=collections.defaultdict(list); denso={}
+for i in keep[shapely.intersects(kg,zona)]:
+    g=R['g'][i]; L=[0.]
+    for a_,b_ in zip(coords[i],coords[i][1:]): L.append(L[-1]+math.dist(a_,b_))
+    s_=[];
+    for u,v in zip(L,L[1:]): n_=max(1,math.ceil((v-u)/10)); s_+=[u+(v-u)*k/n_ for k in range(n_)]
+    s_.append(L[-1]); P=np.column_stack([np.interp(s_,L,coords[i][:,0]),np.interp(s_,L,coords[i][:,1])]); ks=[]; Ls={round(l,6):tuple(coords[i][j]) for j,l in enumerate(L)}
+    for s1,p_ in zip(s_,P): ks.append(Ls.get(round(s1,6),(round(p_[0],3),round(p_[1],3))))
+    denso[i]=(np.array(s_),ks)
+    for u,v,a_,b_ in zip(ks,ks[1:],s_,s_[1:]): G_[u].append((v,b_-a_));G_[v].append((u,b_-a_))
+sobe={}; hp=[]
+for i,a,b,t in alvo:
+    e=R['g'][i].length/max(denso[i][0][-1],.01)
+    for s1,k in zip(*denso[i]):
+        if a-4<=s1*e<=b+4: hp.append((-t,k))
+heapq.heapify(hp)
+while hp:
+    t,k=heapq.heappop(hp); t=-t
+    if t<=sobe.get(k,0): continue
+    sobe[k]=t
+    for v,l in G_[k]:
+        if t-.065*l>max(sobe.get(v,0),0): heapq.heappush(hp,(-(t-.065*l),v))
+chao={k:0. for k in ancora if k in G_}; hp=[(0.,k) for k in chao]
+while hp:
+    d,k=heapq.heappop(hp)
+    if d>chao[k] or d>90: continue
+    for v,l in G_[k]:
+        if d+l<chao.get(v,1e9): chao[v]=d+l; heapq.heappush(hp,(d+l,v))
+sobe={k:min(t,.15*chao.get(k,1e9)) for k,t in sobe.items()}; sobe={k:t for k,t in sobe.items() if t>.02}
+eleva={}   # via -> (s, altura extra, ponte?)
+for i in keep:
+    pi_=pont_i.get(i,[])
+    if i in denso: s_,ks=denso[i]; l_=np.array([sobe.get(k,0.) for k in ks])
+    elif pi_: s_=np.linspace(0,R['g'][i].length,max(2,int(R['g'][i].length/10)+1)); l_=np.zeros(len(s_))
+    else: continue
+    if l_.max()<=.02 and not pi_: continue
+    m_=np.zeros(len(s_),bool)
+    for _,_,a,b,_ in pi_: m_|=(s_>=a-3)&(s_<=b+3)
+    eleva[i]=(s_,l_,m_)
+log('vias elevadas',len(eleva),'altura max',max(sobe.values()))
 # desenha tudo em pedacos entre cruzamentos
-pieces=[];pr=[]
+pieces=[];pr=[];orig=[]
 for i in keep:
     P=coords[i]; s=0
     for k in range(1,len(P)):
         if k==len(P)-1 or cnt[tuple(P[k])]>1:
             seg=P[s:k+1]; s=k
-            if len(seg)>1 and np.abs(seg[0]-seg[-1]).sum()+len(seg)>2.2: pieces.append(shapely.LineString(seg)); pr.append(rec[i])
+            if len(seg)>1 and np.abs(seg[0]-seg[-1]).sum()+len(seg)>2.2: pieces.append(shapely.LineString(seg)); pr.append(rec[i]); orig.append(i)
 pieces=np.array(pieces); log('pedacos',len(pieces)); pt=shapely.STRtree(pieces); phw=np.array([p[3]/2 for p in pr])
 surfm=collections.Counter()
 for g,p in zip(pieces,pr): surfm[p[1]]+=g.length/1000
@@ -193,6 +291,22 @@ h[k]=np.where(notdeep,h[k]*(1-wd)+np.minimum(flo,crest-.3)*wd,h[k])
 # ---- Galinha Choca: tira o topo do relevo, a escultura em tamanho real entra por cima
 gp=np.array([float(lx(-39.0712387)),float(lz(-4.9862735))]); gd=np.hypot(fx-gp[0],fz-gp[1]); gbase=300.
 top=float(h[gd<60].max()); h=np.where(gd<190,np.minimum(h,gbase+ (h-gbase)*np.clip((gd-120)/70,0,1)),h); log('topo SRTM Galinha',top)
+# altura das pistas elevadas usa o terreno antes de abrir o leito dos rios
+h0=h.reshape(-1,N+1,N+1).copy(); ch0=dict(zip(chunks,h0))
+def terra(x,z):   # mesma interpolacao triangular do jogo
+    i=math.floor(x/CS);j=math.floor(z/CS); a=ch0.get((i,j))
+    if a is None:   # ponto na borda: usa o bloco vizinho que existe
+        for u,v in((-1e-3,0),(0,-1e-3),(-1e-3,-1e-3),(1e-3,0),(0,1e-3)):
+            i=math.floor((x+u)/CS);j=math.floor((z+v)/CS); a=ch0.get((i,j))
+            if a is not None: break
+        else: return float(samp(demS,[x],[z])[0])
+    fx_=min(max((x-i*CS)/STEP,0),N-1e-4);fz_=min(max((z-j*CS)/STEP,0),N-1e-4); q=int(fx_);w=int(fz_);u=fx_-q;v=fz_-w; A_,B_,C_,D_=a[w,q],a[w,q+1],a[w+1,q],a[w+1,q+1]
+    return float(A_+(B_-A_)*u+(C_-A_)*v if u+v<=1 else D_+(C_-D_)*(1-u)+(B_-D_)*(1-v))
+livre=np.array([k for k,i in enumerate(orig) if i not in eleva]); lt_=shapely.STRtree(pieces[livre])
+for i,g in rio:
+    c_=substring(g,5,max(g.length-5,6)) ; k=ptree.query(c_.buffer(26),predicate='contains'); 
+    if not len(k): continue
+    a_,b_=lt_.query(pts[k],predicate='dwithin',distance=24); ruim=np.zeros(len(k),bool); ruim[a_]=1; k=k[~ruim]; d_=shapely.distance(pts[k],c_); alv=h0.reshape(-1)[k]-4.2*np.clip(1.25-d_/24,0,1); h[k]=np.minimum(h[k],alv)
 H=h.reshape(-1,N+1,N+1)
 
 # ---------------------------------------------------------------- construcoes
@@ -210,6 +324,16 @@ obb=shapely.polygons(co); dist=shapely.distance(obb,pieces[near_]); pen_=phw[nea
 sh=np.clip(pen_,0,None); hard=sh>dep*.35; dep=dep-sh; cx=cx-front*(sh/2)[:,None]
 hits=np.zeros(len(cx),bool); nb,nr=pt.query(shapely.buffer(shapely.points(cx),0.01),predicate='dwithin',distance=9.)
 hits_d=shapely.distance(shapely.points(cx)[nb],pieces[nr])<phw[nr]+np.minimum(dep,wid)[nb]/2+.3; hits[nb[hits_d]]=1
+# conferencia final do retangulo inteiro contra TODAS as vias: encolhe e, se nao couber, descarta
+def ret(q):
+    a=u1[q]*np.where(useu1[q],dep[q],wid[q])[:,None]/2; b=u2[q]*np.where(useu1[q],wid[q],dep[q])[:,None]/2; c=cx[q]; return shapely.polygons(np.stack([c-a-b,c+a-b,c+a+b,c-a+b],1))
+sel=np.flatnonzero(~hard)
+for it in range(9):
+    r_=ret(sel); a_,b_=pt.query(r_,predicate='dwithin',distance=9.); m_=shapely.distance(r_[a_],pieces[b_])<phw[b_]+.35; sel=sel[np.unique(a_[m_])]
+    if it==0: log('construcoes sobre via',len(sel))
+    if it==8 or not len(sel): break
+    dep[sel]*=.86; wid[sel]*=.86
+hard[sel]=1; hard|=(dep<2.4)|(wid<2.4); log('descartadas',len(sel))
 damk=shapely.dwithin(obb,dl_,6)
 ok=~(hard|(hits&(sh>0))|damk)&(~shapely.dwithin(shapely.points(cx),CEDRO,4)); 
 hh=np.array([B['h'][i] or 0 for i in idx]); nf=np.array([B['nf'][i] or 0 for i in idx]); ar=dep*wid
@@ -223,6 +347,24 @@ ty[(ar>520)&(hh<13)]=4                                  # 4 galpao
 ty[hh>=13]=5                                            # 5 predio
 bl=np.column_stack([cx,np.arctan2(front[:,0],front[:,1]),wid,dep,hh,ty,rng.integers(0,256,len(cx))])[ok]; log('construcoes finais',len(bl),np.bincount(bl[:,6].astype(int)))
 
+# ---------------------------------------------------------------- postos reais e posto da PRF
+KM0=1.42   # marco zero oficial e marcos quilometricos do mapa: km real = km do jogo - 1,42
+PL=q(f"select geometry,names.primary nm,basic_category bc,confidence cf from '{D}/places.parquet' where basic_category in ('gas_station','fueling_station') and confidence>.55")
+postos=[]
+def abre(p,tipo,nome,W_,D_):
+    global bl
+    s0=rl.project(p); a=np.array(rl.interpolate(s0).coords[0]); b=np.array(rl.interpolate(s0+4).coords[0]); t_=(b-a)/max(np.linalg.norm(b-a),.01); n_=np.array([-t_[1],t_[0]]); v=np.array(p.coords[0])-a; n_=n_*(1 if v@n_>=0 else -1)
+    for rec_ in range(14,90,3):
+        for ds in(0,18,-18,36,-36):
+            c_=a+t_*ds+n_*rec_; cs_=[c_+t_*W_/2*u+n_*D_/2*w_ for u,w_ in((-1,-1),(1,-1),(1,1),(-1,1))]; pol=shapely.Polygon(cs_)
+            if len(pt.query(pol.buffer(4),predicate='intersects')) or (math.floor(c_[0]/CS),math.floor(c_[1]/CS)) not in cset or any(math.hypot(c_[0]-x['x'],c_[1]-x['z'])<60 for x in postos): continue
+            alt=[terra(*x) for x in cs_]
+            if max(alt)-min(alt)>2.5: continue
+            f_=shapely.dwithin(shapely.points(bl[:,:2]),pol,1.) | (shapely.distance(shapely.points(bl[:,:2]),pol)<np.minimum(bl[:,3],bl[:,4])/2+1); bl=bl[~f_]
+            postos.append(dict(t=tipo,x=round(c_[0],1),z=round(c_[1],1),a=round(math.atan2(-n_[0],-n_[1]),3),n=nome,y=round(max(alt),2))); return
+for g,nm in zip(PL['g'],PL['nm']):
+    if rl.distance(g)<150: abre(g,'posto',nm,30,22)
+abre(rl.interpolate((19+KM0)*1000),'prf','POLÍCIA RODOVIÁRIA FEDERAL',26,18); log('postos',len(postos))
 # ---------------------------------------------------------------- cercados e animais (interior)
 hts=dict(zip(chunks,H))
 def hgt(x,z):
@@ -239,7 +381,7 @@ def clash(pol):
                 if o.intersects(pol): return True
     return False
 for pi in order:
-    g=pieces[pi];cl,sf,fl,wd_=pr[pi]
+    g=pieces[pi];cl,sf,fl,wd_,_=pr[pi]
     if g.length<70 or (sf!=TER and not (cl<=3 and not fl&4)): continue
     s=rng.random()*60+10
     while s<g.length-20:
@@ -292,8 +434,9 @@ P=P[~bad];u_=u_[~bad];s_k=s_k[~bad]; n2=noise(P[:,0],P[:,1],420.); r=rng.random(
 t=np.where(r<.30,1,np.where(r<.74,5,np.where(r<.80,2,3))); t=np.where((n2>.55)&(r>.35),0,t); t=np.where(coast&(r<.45),4,t); t=np.where(s_k>0,4,t); t=np.where((u_>.3)&~coast,3,t); t=np.where((u_>.3)&coast&(r>=.45),3,t)
 tr=np.column_stack([P,t,rng.integers(0,256,len(P))]); log('vegetacao',len(tr),np.bincount(t))
 lamps=[]
-for g,p in zip(pieces,pr):
+for pj,(g,p) in enumerate(zip(pieces,pr)):
     if p[1]==TER or not p[2]&4 or p[0]>=6 or g.length<25: continue
+    if orig[pj] in eleva and eleva[orig[pj]][1].max()>.8: continue
     s=12.; sd_=1
     while s<g.length-6:
         a=np.array(g.interpolate(s).coords[0]);b=np.array(g.interpolate(s+1).coords[0]);t_=b-a;n_=np.array([-t_[1],t_[0]])*sd_; q_=a+n_*(p[3]/2+.9)
@@ -301,19 +444,25 @@ for g,p in zip(pieces,pr):
 lamps=np.array(lamps); lp=shapely.points(lamps[:,:2]); a_,b_=pt.query(lp,predicate='dwithin',distance=6.5); bb=shapely.distance(lp[a_],pieces[b_])<phw[b_]+.5; ok=np.ones(len(lamps),bool); ok[a_[bb]]=0; lamps=lamps[ok]; log('postes',len(lamps))
 
 # ---------------------------------------------------------------- grava
+_pp=shapely.STRtree([shapely.Point(o['x'],o['z']).buffer(17) for o in postos]); _k=np.ones(len(tr),bool); _k[_pp.query(shapely.points(tr[:,:2]),predicate='intersects')[0]]=0; tr=tr[_k]
 def group(A):
     A=np.asarray(A,float); k=cid(A[:,:2]); o=np.argsort(k,kind='stable'); A=A[o];k=k[o]; s=np.searchsorted(k,np.arange(len(CH)+1)); return A,s
 gb,sb=group(bl);gt,st=group(tr);gf,sf_=group(fences);ga,sa=group(animals);gl,sl_=group(lamps)
 rp=[[] for _ in CH]
 a_,b_=ct.query(pieces,predicate='intersects')
-cl_=shapely.intersection(pieces[a_],allbox[b_])
+dz=[shapely.segmentize(g,10.) if orig[k] in eleva else g for k,g in enumerate(pieces)]; dz=np.array(dz)
+cl_=shapely.intersection(dz[a_],allbox[b_])
 for i,k_,g in zip(a_,b_,cl_):
     for l in shapely.get_parts(g):
         if l.geom_type=='LineString' and l.length>.3:
             C=shapely.get_coordinates(l)
             # mantem o sentido original
             if shapely.line_locate_point(pieces[i],shapely.Point(C[0]))>shapely.line_locate_point(pieces[i],shapely.Point(C[-1])): C=C[::-1]
-            rp[k_].append((pr[i],C))
+            Y=None
+            if orig[i] in eleva:
+                s_,l_,m_=eleva[orig[i]]; gi=R['g'][orig[i]]; e=s_[-1]/max(gi.length,.01); sp=np.array([gi.project(shapely.Point(c_))*e for c_ in C]); up=np.interp(sp,s_,l_); pt_=np.interp(sp,s_,m_*1.)>.5
+                if up.max()>.03 or pt_.any(): Y=np.round((np.array([terra(*c_) for c_ in C])+up+20)*50)*2+pt_
+            rp[k_].append((pr[i],C,Y))
 u16=lambda a:np.clip(np.round(a),0,65535).astype('<u2'); ANG=65535/(2*math.pi)
 blob=bytearray();index=[]
 for n,(ci_,cj_) in enumerate(chunks):
@@ -327,11 +476,12 @@ for n,(ci_,cj_) in enumerate(chunks):
     d+=np.column_stack([loc(f_),u16((f_[:,2]%(2*math.pi))*ANG),u16(f_[:,3]*100)]).tobytes()
     d+=np.column_stack([loc(a__),u16((a__[:,2]%(2*math.pi))*ANG),u16(a__[:,3]+a__[:,4]*256)]).tobytes()
     d+=np.column_stack([loc(l_),u16((l_[:,2]%(2*math.pi))*ANG)]).tobytes()
-    for (cl,sf,fl,wd_),C in rp[n]: d+=struct.pack('<4BH',cl,sf,fl,int(wd_*10),len(C))+u16((C-o)/CS*65535).tobytes()
+    for (cl,sf,fl,wd_,vel),C,Y in rp[n]: d+=struct.pack('<5BH',cl,sf,fl|(16 if Y is not None else 0),int(wd_*10),vel,len(C))+u16((C-o)/CS*65535).tobytes()+(b'' if Y is None else u16(Y).tobytes())
     z=zlib.compress(d,9); index.append((ci_,cj_,len(blob),len(z),len(d))); blob+=z
 os.makedirs(OUT,exist_ok=True)
-with open(OUT+'/mundo.bin','wb') as f: f.write(struct.pack('<4sI',b'QXD1',len(index)));[f.write(struct.pack('<hhIII',*e)) for e in index];f.write(blob)
+with open(OUT+'/mundo.bin','wb') as f: f.write(struct.pack('<4sI',b'QXD2',len(index)));[f.write(struct.pack('<hhIII',*e)) for e in index];f.write(blob)
 log('mundo.bin MB',(len(blob))/1e6)
+exec(open(os.path.join(os.path.dirname(os.path.abspath(__file__)),'estrada_gps.py')).read())
 # relevo distante, 90 m
 FS=90.; fx0,fz0=math.floor((x0-9000)/FS)*FS,math.floor((z0-9000)/FS)*FS; nx,nzz=int((x1-x0+18000)/FS),int((z1-z0+18000)/FS)
 X,Z=np.meshgrid(fx0+np.arange(nx)*FS,fz0+np.arange(nzz)*FS); F=samp(ndi.gaussian_filter(dem,.9),X.ravel(),Z.ravel())

@@ -75,8 +75,8 @@ func tocar(sim: bool) -> void:
 func _bateu(_b: Node) -> void:
 	if linear_velocity.length() > 5 and not sons.batida.playing: sons.batida.volume_db = clampf(-22 + linear_velocity.length() * .7, -20, 0); sons.batida.pitch_scale = randf_range(.8, 1.1); sons.batida.play()
 
-func colocar(g: Vector2, ang: float) -> void:
-	var y := maxf(mundo.altura(g), -5.0); var q := PhysicsRayQueryParameters3D.create(mundo.local(g, y + 45), mundo.local(g, y - 5), 1); var h := get_world_3d().direct_space_state.intersect_ray(q)
+func colocar(g: Vector2, ang: float, yv := INF) -> void:
+	var y := maxf(mundo.altura(g), -5.0) if yv > 1e8 else yv; var q := PhysicsRayQueryParameters3D.create(mundo.local(g, y + (45.0 if yv > 1e8 else 2.0)), mundo.local(g, y - 5), 1); var h := get_world_3d().direct_space_state.intersect_ray(q)
 	if h: y = h.position.y
 	global_transform = Transform3D(Basis(Vector3.UP, ang + PI), mundo.local(g, y + .35)); linear_velocity = Vector3.ZERO; angular_velocity = Vector3.ZERO; reset_physics_interpolation(); capotado = 0
 	for r in rodas: r[2] = 0.0
@@ -84,7 +84,7 @@ func colocar(g: Vector2, ang: float) -> void:
 func _physics_process(dt: float) -> void:
 	if freeze or not mundo: return
 	var es := get_world_3d().direct_space_state; var B := global_transform.basis; var frente := -B.z; var vel := linear_velocity; var vf := vel.dot(frente); kmh = absf(vf) * 3.6; _t += 1
-	if _t % 4 == 0: piso = mundo.piso(mundo.global2d(global_position))
+	if _t % 4 == 0: piso = mundo.piso(mundo.global2d(global_position), global_position.y)
 	var ade: float = ADER[piso.tipo] * F.grip; var g := 9.81
 	# direcao: menos angulo em alta
 	var alvo := dir * lerpf(.62, .075, clampf(kmh / 190.0, 0, 1) ** .55); esterco = move_toward(esterco, alvo, dt * lerpf(2.6, 1.1, clampf(kmh / 160, 0, 1)))

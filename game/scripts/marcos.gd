@@ -51,14 +51,16 @@ static func _barragem(m: Mundo) -> void:
 
 static func _placas(m: Mundo) -> void:
 	var verde := StandardMaterial3D.new(); verde.albedo_color = Color(.01, .22, .10); verde.roughness = .5; var cz := StandardMaterial3D.new(); cz.albedo_color = Color(.55, .55, .55)
-	var total: float = m.rota_km[m.rota_km.size() - 1]; var km := 4.0; var i := 0
+	var cd := []; for c in JSON.parse_string(FileAccess.get_file_as_string("res://data/estrada.json")).cidades: if c[3] == 1: var na := m.na_rota(Vector2(c[1], c[2])); if na[1] < 2500: cd.append([na[0], c[0]])
+	cd.sort_custom(func(a, b): return a[0] < b[0]); var total: float = m.rota_km[m.rota_km.size() - 1]; var km := 4.0; var i := 0
 	while km < total - 2:
 		while m.rota_km[i + 1] < km: i += 1
-		var a := m.rota[i]; var b := m.rota[i + 1]; var d := (b - a).normalized(); var p := a.lerp(b, (km - m.rota_km[i]) / maxf(m.rota_km[i + 1] - m.rota_km[i], 1e-6)) + Vector2(-d.y, d.x) * 9.5
+		var a := m.rota[i]; var b := m.rota[i + 1]; var d := (b - a).normalized(); var p := a.lerp(b, (km - m.rota_km[i]) / maxf(m.rota_km[i + 1] - m.rota_km[i], 1e-6)) + Vector2(-d.y, d.x) * (9.5 if km < m.mapa.km_br122 else 7.0)
 		var no := Node3D.new(); no.rotation.y = atan2(-d.x, -d.y)
 		var q := MeshInstance3D.new(); var bm := BoxMesh.new(); bm.size = Vector3(5.2, 2.1, .08); bm.material = verde; q.mesh = bm; q.position.y = 4.0; q.visibility_range_end = 900; no.add_child(q)
 		for x: float in [-2.0, 2.0]: var c := MeshInstance3D.new(); var cm := BoxMesh.new(); cm.size = Vector3(.12, 5, .12); cm.material = cz; c.mesh = cm; c.position = Vector3(x, 2.4, -.1); c.visibility_range_end = 900; no.add_child(c)
-		var l := Label3D.new(); l.text = "%s   km %d\nQuixadá  %d km" % ["BR-116" if km < m.mapa.km_br122 else "BR-122", roundi(km), roundi(total - km)]; l.font_size = 96; l.pixel_size = .0062; l.outline_size = 0; l.position = Vector3(0, 4, .06); l.visibility_range_end = 500; no.add_child(l)
+		var px := ""; for c in cd: if px == "" and c[0] > km + 2 and c[1] != "Quixadá": px = "%s  %d km\n" % [c[1], roundi(c[0] - km)]
+		var l := Label3D.new(); l.text = px + "Quixadá  %d km" % roundi(total - km); l.font_size = 96; l.pixel_size = .0062; l.outline_size = 0; l.position = Vector3(0, 4, .06); l.visibility_range_end = 500; no.add_child(l)
 		_add(m, no, p, m.h_longe(p.x, p.y)); m.marcos.back().append("placa"); km += 6.0
 ## placas assentam no terreno quando o bloco carrega
 static func assentar(m: Mundo) -> void:

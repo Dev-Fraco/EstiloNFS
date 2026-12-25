@@ -1,6 +1,6 @@
 extends Node3D
 ## Cena principal: ceu, dia/noite, camera, menu e ligacao entre os sistemas.
-var mundo: Mundo; var carro: Carro; var trafego: Trafego; var hud: Hud; var menu: Control
+var mundo: Mundo; var carro: Carro; var trafego: Trafego; var hud: Hud; var menu: Control; var gps: Gps; var estrada: Estrada; var mapa_tela: MapaGps
 var sol: DirectionalLight3D; var amb: Environment; var ceu: ShaderMaterial; var alvo_esc := 1.0; var lento := 0.0; var rapido := 0.0; var cam: Camera3D; var postes: Array = []
 var hora := 16.0; var noite := 0.0; var modo_cam := 0; var jogando := false; var carregando := true; var destino := []; var girar := 0.6; var _ti := 0.0; var fora_t := 0.0; var ultimo := []
 var ids: Array = Carro.FICHAS.keys(); var sel := 0; var cores := [Color(.75, .03, .03), Color(.02, .10, .45), Color(.9, .55, .02), Color(.02, .02, .025), Color(.85, .85, .85), Color(.03, .35, .12), Color(.35, .03, .45)]; var cor := 0; var lugar := 0; var qual := 1; var passa := true
@@ -13,9 +13,9 @@ func _ready() -> void:
 	sol = DirectionalLight3D.new(); sol.shadow_enabled = true; sol.directional_shadow_mode = DirectionalLight3D.SHADOW_PARALLEL_2_SPLITS; sol.shadow_bias = .06; sol.shadow_normal_bias = 1.6; add_child(sol)
 	cam = Camera3D.new(); cam.far = 9000; cam.near = .15; cam.physics_interpolation_mode = Node.PHYSICS_INTERPOLATION_MODE_OFF; add_child(cam)
 	for i in 5: var o := OmniLight3D.new(); o.light_color = Color(1, .68, .34); o.omni_range = 19; o.omni_attenuation = 1.1; o.light_energy = 0; add_child(o); postes.append(o)
-	mundo = Mundo.new(); add_child(mundo); carro = Carro.new(); carro.mundo = mundo; carro.freeze = true; add_child(carro); trafego = Trafego.new(); trafego.mundo = mundo; trafego.jogador = carro; add_child(trafego)
-	mundo.origem_mudou.connect(func(d): var v := carro.linear_velocity; var w := carro.angular_velocity; carro.global_position += d; carro.linear_velocity = v; carro.angular_velocity = w; carro.reset_physics_interpolation(); cam.position += d; trafego.mover(d))
-	var cl := CanvasLayer.new(); add_child(cl); hud = Hud.new(); hud.jogo = self; hud.carro = carro; hud.mundo = mundo; hud.visible = false; cl.add_child(hud); _menu(cl); _qualidade(); _trocar(); ir(lugar); _luz()
+	mundo = Mundo.new(); add_child(mundo); carro = Carro.new(); carro.mundo = mundo; carro.freeze = true; add_child(carro); trafego = Trafego.new(); trafego.mundo = mundo; trafego.jogador = carro; add_child(trafego); gps = Gps.new(); add_child(gps); estrada = Estrada.new(); estrada.mundo = mundo; estrada.carro = carro; add_child(estrada)
+	mundo.origem_mudou.connect(func(d): var v := carro.linear_velocity; var w := carro.angular_velocity; carro.global_position += d; carro.linear_velocity = v; carro.angular_velocity = w; carro.reset_physics_interpolation(); cam.position += d; trafego.mover(d); estrada.mover(d))
+	var cl := CanvasLayer.new(); add_child(cl); hud = Hud.new(); hud.jogo = self; hud.carro = carro; hud.mundo = mundo; hud.gps = gps; hud.visible = false; cl.add_child(hud); estrada.aviso.connect(hud.avisar); gps.chegou.connect(func(): hud.avisar("Você chegou ao destino!")); mapa_tela = MapaGps.new(); mapa_tela.jogo = self; mapa_tela.gps = gps; mapa_tela.mundo = mundo; mapa_tela.carro = carro; mapa_tela.est = estrada; _menu(cl); cl.add_child(mapa_tela); _qualidade(); _trocar(); ir(lugar); _luz()
 	if OS.get_cmdline_user_args().size(): var t: Node = load("res://scripts/teste.gd").new(); t.j = self; add_child(t)
 func _abrir() -> void:
 	if FileAccess.file_exists(SALVO):
@@ -35,6 +35,8 @@ func botao(n: String) -> void:
 		"cam": modo_cam = (modo_cam + 1) % 3
 		"menu": jogando = false; hud.visible = false; hud.toques.clear(); menu.visible = true; carro.freeze = true; carro.tocar(false)
 		"volta": _voltar()
+		"mapa": if not carregando: hud.toques.clear(); hud.visible = false; get_tree().paused = true; mapa_tela.abrir()
+func mapa_fechado() -> void: get_tree().paused = false; hud.visible = true
 func _voltar() -> void:
 	# devolve para a via mais proxima, virado no sentido em que estava
 	var g := mundo.global2d(carro.global_position); var c := Mundo.chave(g); var m := 1e18; var r = null; var fr := -carro.global_transform.basis.z; var f2 := Vector2(fr.x, fr.z)
@@ -43,9 +45,11 @@ func _voltar() -> void:
 			var k := c + Vector2i(dx, dz); var b = mundo.blocos.get(k)
 			if b:
 				for v in b.vias:
-					for j in v.p.size() - 1: var o := Vector2(k) * Mundo.CS; var q := Geometry2D.get_closest_point_to_segment(g, o + v.p[j], o + v.p[j + 1]); var e := q.distance_squared_to(g); if e < m: m = e; r = [q, (v.p[j + 1] - v.p[j]).normalized()]
+					for j in v.p.size() - 1: var o := Vector2(k) * Mundo.CS; var q := Geometry2D.get_closest_point_to_segment(g, o + v.p[j], o + v.p[j + 1]); var yq := Mundo._y_seg(v, j, q - o, b.H); var e := q.distance_squared_to(g) + pow((yq - carro.global_position.y) * 3.0, 2); if e < m: m = e; r = [q, (v.p[j + 1] - v.p[j]).normalized(), yq]
 	if r == null: ir(lugar); return
-	var d: Vector2 = r[1] if r[1].dot(f2) > 0 else -r[1]; carro.colocar(r[0] + Vector2(-d.y, d.x) * 1.8, atan2(d.x, d.y)); hud.avisar("De volta à pista")
+	if gps.ativo and not gps.rota.is_empty() and gps.desvio < 40: # com GPS: vira para o lado da rota
+		var i := clampi(gps.i_at, 0, gps.rota.pts.size() - 2); f2 = gps.rota.pts[i + 1] - gps.rota.pts[i]
+	var d: Vector2 = r[1] if r[1].dot(f2) > 0 else -r[1]; trafego.abrir_espaco(mundo.local(r[0], r[2])); carro.colocar(r[0] + Vector2(-d.y, d.x) * 1.8, atan2(d.x, d.y), r[2]); hud.avisar("De volta à pista")
 func _physics_process(dt: float) -> void:
 	if not is_instance_valid(mundo): return
 	var g := mundo.global2d(carro.global_position)
@@ -73,14 +77,17 @@ func _process(dt: float) -> void:
 		if lento > 2.0 and v.scaling_3d_scale > .55: v.scaling_3d_scale -= .08; lento = 0.0
 		elif rapido > 6.0 and v.scaling_3d_scale < alvo_esc: v.scaling_3d_scale = minf(v.scaling_3d_scale + .05, alvo_esc); rapido = 0.0
 	_ti -= dt
+	if _ti < 0:
+		var ff := -carro.global_transform.basis.z; gps.seguir(g, Vector2(ff.x, ff.z).normalized(), .25, carro.kmh)
 	if _ti < 0: _ti = .25; _luz(); _info(g)
 	_camera(dt)
 func _info(g: Vector2) -> void:
 	if not jogando: return
 	var r := mundo.na_rota(g); var t := ""
-	if r[1] < 60: t = "%s · km %.1f · Quixadá a %.1f km" % ["BR-116" if r[0] < mundo.mapa.km_br122 else "BR-122", r[0], mundo.mapa.km - r[0]]
+	if r[1] < 60: t = ("%s · km %.1f · Quixadá a %.1f km" % ["BR-116" if r[0] < mundo.mapa.km_br122 else "BR-122", r[0] - (1.42 if r[0] < mundo.mapa.km_br122 else mundo.mapa.km_br122), mundo.mapa.km - r[0]]) if r[0] > 1.42 else "Fortaleza · Quixadá a %.1f km" % (mundo.mapa.km - r[0])
 	else:
 		var m := 1e18; for p in mundo.mapa.pontos: var e := Vector2(p[1][0], p[1][1]).distance_squared_to(g); if e < m: m = e; t = "Perto de " + p[0]
+	if gps.ativo and t.contains(" · Quixadá"): t = t.split(" · Quixadá")[0]
 	hud.info = {local = t, hora = "%02d:%02d" % [int(hora), int(fmod(hora, 1.0) * 60)]}
 func _luz() -> void:
 	var el := sin((hora - 6.0) / 12.0 * PI); noite = smoothstep(.14, -.10, el); var p := smoothstep(.55, .02, el) * (1 - noite); RenderingServer.global_shader_parameter_set("noite", noite)
@@ -134,5 +141,6 @@ func _rot() -> void:
 func dirigir() -> void: jogando = true; menu.visible = false; hud.visible = true; carro.freeze = carregando; carro.tocar(true); _salvar()
 func _notification(w: int) -> void:
 	if w == NOTIFICATION_WM_GO_BACK_REQUEST:
-		if jogando: botao("menu")
+		if mapa_tela.visible: mapa_tela.fechar()
+		elif jogando: botao("menu")
 		else: get_tree().quit()

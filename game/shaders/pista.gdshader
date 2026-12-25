@@ -16,9 +16,15 @@ void fragment(){
 	if(tipo==0){
 		c=texture(tex,p/4.).rgb*mix(.62,.88,fbm(p/7.)); c*=1.-.35*smoothstep(.60,.66,fbm(p/11.+40.))*step(.3,vn(p/40.)); { float tr=abs(vn(p*.9)-.5)+abs(vn(p*.37+5.)-.5)*.7; c*=1.-.45*smoothstep(.018,.0,tr-.012); } float w=abs(abs(a)-hw*.5); c*=1.-.14*smoothstep(.9,.2,abs(w-.75)); r=.82;
 		c=mix(c,vec3(.30,.23,.16),smoothstep(.55,.0,e-n*.35)*.55);
-		if(COLOR.a>.5){
+		if(COLOR.a>.5&&COLOR.b>.2){ // secao real da BR: 2 = pista dupla, 3 = simples com acostamento, 4 = BR-122 estreita
+			int pf=int(COLOR.b*8.+.5); float aa=fwidth(a)+.001, l=.065, g_=mix(.55,1.,vn(p*1.7)); vec3 br=vec3(.78), am=vec3(.80,.55,.05); float tr=step(fract(s/12.),.333);
+			if(pf==2){ float le=-hw+.55, ld=le+7.1; if(hw<4.3) ld=hw-.35; float mid=(le+ld)*.5; float ac=smoothstep(ld,ld+.15,a); c=mix(c,c*vec3(.86,.84,.80)+.015,ac); c=mix(c,br,g_*max(max(smoothstep(l+aa,l,abs(a-le)),smoothstep(l+aa,l,abs(a-ld))),smoothstep(l+aa,l,abs(a-mid))*tr)); float tx=step(abs(fract(s/12.)-.66),.006); c=mix(c,vec3(.95),tx*max(step(abs(a-mid),.06),step(abs(a-ld-.16),.06))); }
+			else { float fb=pf==3?3.6:hw-.28; float ac=pf==3?smoothstep(fb,fb+.15,abs(a)):0.; c=mix(c,c*vec3(.86,.84,.80)+.015,ac); if(pf==4){ c*=1.-.30*smoothstep(.54,.60,fbm(p/6.+9.)); g_*=smoothstep(.20,.45,vn(p*.8+3.)); }
+				c=mix(c,br,g_*smoothstep(l+aa,l,abs(abs(a)-fb))); float sol=step(COLOR.a,.9); float ce=mix(smoothstep(l+aa,l,abs(a))*tr,smoothstep(l+aa,l,abs(abs(a)-.13)),sol); c=mix(c,am,ce*g_); c=mix(c,vec3(1.,.75,.1),step(abs(fract(s/12.)-.66),.006)*step(abs(a),.06)); }
+		}
+		else if(COLOR.a>.5){
 			float aa=fwidth(a)+.001, cl=COLOR.g*8.; float dash=step(fract(s/12.),.36), gasto=mix(.45,1.,vn(p*1.7));
-			if(cl<4.6){ if(COLOR.b<.5){ float l=cl<3.6?dash:step(fract(s/8.),.3); c=mix(c,vec3(.75,.52,.06),smoothstep(.075+aa,.075,abs(a))*l*gasto); }
+			if(cl<4.6){ if(COLOR.b<.1){ float l=cl<3.6?dash:step(fract(s/8.),.3); c=mix(c,vec3(.75,.52,.06),smoothstep(.075+aa,.075,abs(a))*l*gasto); }
 				else if(hw>3.4) c=mix(c,vec3(.75),smoothstep(.07+aa,.07,abs(a))*dash*gasto); }
 			if(cl<2.6) c=mix(c,vec3(.75),smoothstep(.07+aa,.07,abs(e-.45))*gasto);
 		}

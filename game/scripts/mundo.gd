@@ -67,6 +67,7 @@ func _materiais() -> void:
 	mats.terreno = _mat("terreno", gr.merged({t_sertao = _tx("sertao_cor.jpg"), n_sertao = _tx("sertao_nor.jpg"), t_pedrisco = _tx("pedrisco_cor.jpg"), t_urbano = _tx("concreto_cor.jpg"), t_lama = _tx("lama_cor.jpg"), n_lama = _tx("lama_nor.jpg"), t_areia = _tx("areia_cor.jpg")}))
 	mats.longe = _mat("longe", gr); mats.rocha = _mat("rocha", gr)
 	mats.pedra = _mat("barragem", {cor = _tx("alvenaria_cor.jpg"), nor = _tx("alvenaria_nor.jpg"), piso = _tx("calcada_cor.jpg"), piso_n = _tx("calcada_nor.jpg")})
+	var con := StandardMaterial3D.new(); con.albedo_texture = _tx("concreto_cor.jpg"); con.normal_enabled = true; con.normal_texture = _tx("concreto_nor.jpg"); con.uv1_triplanar = true; con.uv1_scale = Vector3(.28, .28, .28); con.albedo_color = Color(1.05, 1.0, .94); con.roughness = .9; con.cull_mode = BaseMaterial3D.CULL_DISABLED; mats.concreto = con
 	mats.capim = _mat("capim", {folhas = _tx("folhas.png")})
 	var fio := StandardMaterial3D.new(); fio.albedo_color = Color(.02, .02, .02); fio.cull_mode = BaseMaterial3D.CULL_DISABLED; fio.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED; mats.fio = fio
 	mats.pista = [
@@ -157,8 +158,8 @@ func h_longe(x: float, z: float) -> float:
 	return lerpf(lerpf(H.decode_u16(o), H.decode_u16(o + 2), fx), lerpf(H.decode_u16(o + nx * 2), H.decode_u16(o + nx * 2 + 2), fx), fz) / 50.0 - 20.0
 
 ## Tipo de piso, classe da via, urbano? no ponto global
-func piso(g: Vector2) -> Dictionary:
-	var k := chave(g); var b = blocos.get(k); var r := {tipo = FORA, via = -1, urbano = false, dist = 99.0}
+func piso(g: Vector2, y := INF) -> Dictionary:
+	var k := chave(g); var b = blocos.get(k); var r := {tipo = FORA, via = -1, urbano = false, dist = 99.0, vel = 0}
 	if not b: return r
 	var p := g - Vector2(k) * CS; var melhor := 99.0
 	for i in b.vias.size():
@@ -167,8 +168,9 @@ func piso(g: Vector2) -> Dictionary:
 		var P: PackedVector2Array = v.p
 		for j in P.size() - 1:
 			var d: float = p.distance_to(Geometry2D.get_closest_point_to_segment(p, P[j], P[j + 1])) - v.w * .5
+			if b.alto and d < 3.0 and y < 1e8 and absf(_y_seg(v, j, Geometry2D.get_closest_point_to_segment(p, P[j], P[j + 1]), b.H) - y) > 3.0: continue
 			var dentro: bool = d < 0.0 and melhor < 0.0 # sobrepostas: vale a que e desenhada por cima
-			if (v.sf < r.tipo or (v.sf == r.tipo and d < melhor)) if dentro else d < melhor: melhor = d; r.tipo = v.sf; r.via = v.cl; r.urbano = v.fl & 4 != 0
+			if (v.sf < r.tipo or (v.sf == r.tipo and d < melhor)) if dentro else d < melhor: melhor = d; r.tipo = v.sf; r.via = v.cl; r.urbano = v.fl & 4 != 0; r.vel = v.vel
 	r.dist = melhor
 	if melhor > .7:
 		var o := clampi(roundi(p.y / ST), 0, N) * (N + 1) + clampi(roundi(p.x / ST), 0, N); var c: Color = b.cores[o]
@@ -271,6 +273,7 @@ func _instalar(r: Dictionary) -> void:
 	t.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	if r.pistas:
 		var p := MeshInstance3D.new(); p.mesh = r.pistas; p.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF; no.add_child(p)
+	if r.obra: var ob := MeshInstance3D.new(); ob.mesh = r.obra; no.add_child(ob); r.sombra.append(ob)
 	if r.fios: var fi := MeshInstance3D.new(); fi.mesh = r.fios; fi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF; no.add_child(fi); r.finos.append(fi)
 	var casas := []
 	for e in r.mms:
@@ -357,12 +360,19 @@ func _montar(k: Vector2i) -> void:
 	# ruas
 	var S := [_novo(), _novo(), _novo(), _novo()]; r.vias = []
 	for i in nr:
-		var v := {cl = d[o], sf = d[o + 1], fl = d[o + 2], w = d[o + 3] * .1}; var n := d.decode_u16(o + 4); o += 6; var P := PackedVector2Array(); P.resize(n); var bb := Rect2()
+		var v := {cl = d[o], sf = d[o + 1], fl = d[o + 2], w = d[o + 3] * .1, vel = d[o + 4], y = PackedFloat32Array(), pt = PackedByteArray()}; var n := d.decode_u16(o + 5); o += 7; var P := PackedVector2Array(); P.resize(n); var bb := Rect2()
 		for j in n: P[j] = Vector2(d.decode_u16(o + j * 4) * sc, d.decode_u16(o + j * 4 + 2) * sc); bb = Rect2(P[j], Vector2.ZERO) if j == 0 else bb.expand(P[j])
-		o += n * 4; v.p = P; v.caixa = bb.grow(v.w * .5 + 3); r.vias.append(v)
+		o += n * 4
+		if v.fl & 16: # pista elevada: altura real de cada ponto + marca de ponte
+			for j in n: var h := d.decode_u16(o + j * 2); v.y.append((h >> 1) / 50.0 - 20.0); v.pt.append(h & 1)
+			o += n * 2
+		v.p = P; v.caixa = bb.grow(v.w * .5 + 3); r.vias.append(v)
 	for v: Dictionary in r.vias:
 		if v.fl & 4 and v.sf != TERRA and v.cl < 6: _fita(S[3], H, v.p, v.w * .5 + 2.3, v)
 		_fita(S[v.sf], H, v.p, v.w * .5, v, r.vias)
+	r.alto = false; r.obra = null
+	for v: Dictionary in r.vias: if v.y.size(): r.alto = true
+	if r.alto: _viadutos(r)
 	r.pistas = null
 	for t: int in [3, 2, 1, 0]:
 		if S[t].v.size() == 0: continue
@@ -390,38 +400,106 @@ func _mm(r: Dictionary, nome: String, mesh: Mesh, l: Array) -> void:
 	if l.is_empty(): return
 	var m := MultiMesh.new(); m.transform_format = MultiMesh.TRANSFORM_3D; m.use_custom_data = true; m.mesh = mesh; m.instance_count = l.size() / 16; m.buffer = PackedFloat32Array(l); r.mms.append({nome = nome, mm = m})
 
+## vigas, muros de arrimo, guarda-corpos e pilares das pistas elevadas (malha + colisao)
+func _viadutos(r: Dictionary) -> void:
+	var V := PackedVector3Array(); var NN := PackedVector3Array(); var H: PackedFloat32Array = r.H; var F: PackedVector3Array = r.faces
+	var quad := func(a: Vector3, b: Vector3, c: Vector3, e: Vector3, n: Vector3, col: bool) -> void:
+		var t := [a, b, c, a, c, e] if (b - a).cross(c - a).dot(n) < 0 else [a, c, b, a, e, c]
+		for q: Vector3 in t:
+			V.append(q); NN.append(n)
+			if col: F.append(q)
+	for v: Dictionary in r.vias:
+		if v.y.is_empty(): continue
+		var P: PackedVector2Array = v.p; var hw: float = v.w * .5; var ac := 9.0
+		for j in P.size() - 1:
+			var L := P[j].distance_to(P[j + 1])
+			if L < .05: continue
+			var d := (P[j + 1] - P[j]) / L; var m := Vector2(-d.y, d.x); var m0 := m; var m1 := m
+			if j > 0 and P[j].distance_to(P[j - 1]) > .05: var x := (d + (P[j] - P[j - 1]).normalized()).normalized(); m0 = Vector2(-x.y, x.x) / maxf(x.dot(d), .5)
+			if j < P.size() - 2 and P[j + 1].distance_to(P[j + 2]) > .05: var x := (d + (P[j + 2] - P[j + 1]).normalized()).normalized(); m1 = Vector2(-x.y, x.x) / maxf(x.dot(d), .5)
+			var y0: float = v.y[j] + .04; var y1: float = v.y[j + 1] + .04; var pte: bool = v.pt[j] and v.pt[j + 1]
+			var g0 := h_bloco(H, P[j].x, P[j].y); var g1 := h_bloco(H, P[j + 1].x, P[j + 1].y); var pt := func(p: Vector2, mm: Vector2, o: float, y: float) -> Vector3: var w := p + mm * o; return Vector3(w.x, y, w.y)
+			quad.call(pt.call(P[j], m0, -hw, y0), pt.call(P[j], m0, hw, y0), pt.call(P[j + 1], m1, hw, y1), pt.call(P[j + 1], m1, -hw, y1), Vector3.UP, true)
+			var alt := maxf(y0 - g0, y1 - g1)
+			if alt < .25 and not pte: continue
+			for sd: float in [-1.0, 1.0]:
+				var nn := Vector3(m.x, 0, m.y) * sd; var e := hw + .32; var ns := maxi(1, ceili(L / 5.0))
+				for kk in ns:
+					var fa := float(kk) / ns; var fb := float(kk + 1) / ns; var PA := P[j].lerp(P[j + 1], fa); var PB := P[j].lerp(P[j + 1], fb); var ma := m0.lerp(m1, fa); var mb := m0.lerp(m1, fb); var ya := lerpf(y0, y1, fa); var yb := lerpf(y0, y1, fb); var ba := lerpf(g0 - 1.5, g1 - 1.5, fa); var bb := lerpf(g0 - 1.5, g1 - 1.5, fb)
+					if pte: ba = ya - 1.15; bb = yb - 1.15
+					# sem guarda-corpo onde outra pista se junta ou por onde alguem passa
+					var meio := (PA + PB) * .5 + m * sd * (hw + .5); var livre := true; var ym := (ya + yb) * .5
+					for o: Dictionary in r.vias:
+						if o == v or not o.caixa.has_point(meio): continue
+						for z in o.p.size() - 1:
+							var cp := Geometry2D.get_closest_point_to_segment(meio, o.p[z], o.p[z + 1])
+							if meio.distance_to(cp) < o.w * .5 + 1.0 and absf(ym - _y_seg(o, z, cp, H)) < 2.2: livre = false; break
+						if not livre: break
+					var gc := .86 if livre and (pte or alt > .9) else 0.0
+					quad.call(pt.call(PA, ma, sd * e, ba), pt.call(PA, ma, sd * e, ya + gc), pt.call(PB, mb, sd * e, yb + gc), pt.call(PB, mb, sd * e, bb), nn, true)
+					if gc > 0:
+						quad.call(pt.call(PA, ma, sd * hw, ya - .05), pt.call(PA, ma, sd * (hw + .1), ya + gc), pt.call(PB, mb, sd * (hw + .1), yb + gc), pt.call(PB, mb, sd * hw, yb - .05), -nn, true)
+						quad.call(pt.call(PA, ma, sd * (hw + .1), ya + gc), pt.call(PA, ma, sd * e, ya + gc), pt.call(PB, mb, sd * e, yb + gc), pt.call(PB, mb, sd * (hw + .1), yb + gc), Vector3.UP, false)
+					else: quad.call(pt.call(PA, ma, sd * hw, ya), pt.call(PA, ma, sd * e, ya), pt.call(PB, mb, sd * e, yb), pt.call(PB, mb, sd * hw, yb), Vector3.UP, false)
+			if pte:
+				quad.call(pt.call(P[j], m0, -hw - .32, y0 - 1.15), pt.call(P[j], m0, hw + .32, y0 - 1.15), pt.call(P[j + 1], m1, hw + .32, y1 - 1.15), pt.call(P[j + 1], m1, -hw - .32, y1 - 1.15), Vector3.DOWN, false); ac += L
+				if ac > 18 and y0 - g0 > 2.2:
+					var ok := true
+					for o: Dictionary in r.vias:
+						if o == v or not o.caixa.grow(4).has_point(P[j]): continue
+						for z in o.p.size() - 1:
+							var cp := Geometry2D.get_closest_point_to_segment(P[j], o.p[z], o.p[z + 1])
+							if P[j].distance_to(cp) < o.w * .5 + 2.6 and _y_seg(o, z, cp, H) < y0 - 1.5: ok = false; break
+					if ok:
+						ac = 0.0; var bl := [[Vector2(.55, minf(hw * .42, 2.2)), g0 - 1.0, y0 - 1.9], [Vector2(.8, hw * .92), y0 - 1.95, y0 - 1.1]]
+						for q: Array in bl:
+							var c := [P[j] - d * q[0].x - m * q[0].y, P[j] + d * q[0].x - m * q[0].y, P[j] + d * q[0].x + m * q[0].y, P[j] - d * q[0].x + m * q[0].y]
+							for w in 4: var a: Vector2 = c[w]; var b: Vector2 = c[(w + 1) % 4]; var n2 := ((a + b) * .5 - P[j]).normalized(); quad.call(Vector3(a.x, q[1], a.y), Vector3(a.x, q[2], a.y), Vector3(b.x, q[2], b.y), Vector3(b.x, q[1], b.y), Vector3(n2.x, 0, n2.y), true)
+	r.faces = F
+	if V.is_empty(): return
+	var A := []; A.resize(Mesh.ARRAY_MAX); A[Mesh.ARRAY_VERTEX] = V; A[Mesh.ARRAY_NORMAL] = NN; r.obra = ArrayMesh.new(); r.obra.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, A); r.obra.surface_set_material(0, mats.concreto)
+static func _y_seg(v: Dictionary, j: int, q: Vector2, H: PackedFloat32Array) -> float:
+	if v.y.is_empty(): return h_bloco(H, q.x, q.y)
+	return lerpf(v.y[j], v.y[j + 1], clampf(v.p[j].distance_to(q) / maxf(v.p[j].distance_to(v.p[j + 1]), .01), 0, 1))
 func _fita(S: Dictionary, H: PackedFloat32Array, P: PackedVector2Array, hw: float, v: Dictionary, todas: Array = []) -> void:
 	var viz := []
 	if v.sf == 0:
 		for o: Dictionary in todas:
 			if o.p != v.p and o.cl < 6 and o.caixa.intersects(v.caixa): viz.append(o)
-	var Q := PackedVector2Array()
+	var Q := PackedVector2Array(); var Y := PackedFloat32Array(); var tem: bool = not v.y.is_empty()
 	for j in P.size() - 1:
 		var n := maxi(1, ceili(P[j].distance_to(P[j + 1]) / (4.0 if not viz.is_empty() else 8.0)))
-		for q in n: Q.append(P[j].lerp(P[j + 1], float(q) / n))
+		for q in n:
+			Q.append(P[j].lerp(P[j + 1], float(q) / n))
+			if tem: Y.append(lerpf(v.y[j], v.y[j + 1], float(q) / n))
 	Q.append(P[P.size() - 1])
-	var c := Color(hw / 20.0, v.cl / 8.0, 1.0 if v.fl & 1 else 0.0, 1.0); var b: int = S.v.size(); var s := 0.0; var n := Q.size(); var cols := [-1.0, -.5, 0.0, .5, 1.0] if hw > 2.8 else [-1.0, 0.0, 1.0]; var K := cols.size()
+	if tem: Y.append(v.y[P.size() - 1])
+	var c := Color(hw / 20.0, v.cl / 8.0, (v.fl >> 5) / 8.0, 1.0); var b: int = S.v.size(); var s := 0.0; var n := Q.size(); var cols := [-1.0, -.5, 0.0, .5, 1.0] if hw > 2.8 else [-1.0, 0.0, 1.0]; var K := cols.size()
 	for j in n:
 		var t0 := (Q[j] - Q[j - 1]).normalized() if j > 0 else (Q[1] - Q[0]).normalized(); var t1 := (Q[j + 1] - Q[j]).normalized() if j < n - 1 else t0; var t := (t0 + t1).normalized()
 		if t == Vector2.ZERO: t = t1
 		var m := Vector2(-t.y, t.x) * minf(1.0 / maxf(t.dot(t1), .3), 1.8)
 		if j: s += Q[j].distance_to(Q[j - 1])
 		# faixas pintadas somem dentro dos cruzamentos
-		c.a = 1.0
+		var curva := 0.0
+		if v.fl >> 5 >= 3: # faixa continua (proibido ultrapassar) nas curvas
+			var ia := maxi(j - 6, 0); var ib := mini(j + 6, n - 1)
+			if ib - j > 1 and j - ia > 1: curva = absf((Q[j] - Q[ia]).angle_to(Q[ib] - Q[j]))
+		c.a = .75 if curva > .10 else 1.0
 		for o: Dictionary in viz:
 			if not o.caixa.has_point(Q[j]): continue
 			for z in o.p.size() - 1:
 				var dz: Vector2 = o.p[z + 1] - o.p[z]
 				if absf(t.cross(dz.normalized())) > .35 and Q[j].distance_to(Geometry2D.get_closest_point_to_segment(Q[j], o.p[z], o.p[z + 1])) < o.w * .5 + 2.0: c.a = 0.0; break
 			if c.a == 0.0: break
-		for x: float in cols: var p := Q[j] + m * hw * x; S.v.append(Vector3(p.x, h_bloco(H, p.x, p.y) + .04, p.y)); S.u.append(Vector2(hw * x, s)); S.c.append(c)
+		for x: float in cols: var p := Q[j] + m * hw * x; S.v.append(Vector3(p.x, (Y[j] if tem else h_bloco(H, p.x, p.y)) + .04, p.y)); S.u.append(Vector2(hw * x, s)); S.c.append(c)
 		if j:
 			for q in K - 1: var a := b + (j - 1) * K + q; S.i.append_array([a, a + K, a + 1, a + 1, a + K, a + K + 1])
 	# pontas redondas para fechar os cruzamentos
 	c.a = 0.0
 	for e in 2:
-		var p0 := Q[0 if e == 0 else n - 1]; var b0: int = S.v.size(); S.v.append(Vector3(p0.x, h_bloco(H, p0.x, p0.y) + .035, p0.y)); S.u.append(Vector2.ZERO); S.c.append(c)
-		for q in 12: var p := p0 + Vector2.from_angle(q * TAU / 12) * hw; S.v.append(Vector3(p.x, h_bloco(H, p.x, p.y) + .035, p.y)); S.u.append(Vector2(hw, 0)); S.c.append(c); S.i.append_array([b0, b0 + 1 + q, b0 + 1 + (q + 1) % 12])
+		var p0 := Q[0 if e == 0 else n - 1]; var b0: int = S.v.size(); var ye := Y[0 if e == 0 else n - 1] if tem else 0.0; S.v.append(Vector3(p0.x, (ye if tem else h_bloco(H, p0.x, p0.y)) + .035, p0.y)); S.u.append(Vector2.ZERO); S.c.append(c)
+		for q in 12: var p := p0 + Vector2.from_angle(q * TAU / 12) * hw; S.v.append(Vector3(p.x, (ye if tem else h_bloco(H, p.x, p.y)) + .035, p.y)); S.u.append(Vector2(hw, 0)); S.c.append(c); S.i.append_array([b0, b0 + 1 + q, b0 + 1 + (q + 1) % 12])
 
 # ------------------------------------------------------------------ relevo distante
 func _longe(g: Vector2) -> void:

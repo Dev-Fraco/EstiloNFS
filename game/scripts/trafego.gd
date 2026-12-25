@@ -8,6 +8,9 @@ func limpar() -> void:
 	carros.clear()
 func mover(d: Vector3) -> void:
 	for c in carros: c.no.position += d; c.no.reset_physics_interpolation()
+func abrir_espaco(p: Vector3) -> void: # tira os carros de onde o jogador vai reaparecer
+	for i in range(carros.size() - 1, -1, -1):
+		if carros[i].no.position.distance_to(p) < 13: carros[i].no.queue_free(); carros.remove_at(i)
 func _physics_process(dt: float) -> void:
 	if not jogador or jogador.freeze: return
 	var g := mundo.global2d(jogador.global_position); _t -= dt
@@ -50,7 +53,7 @@ func _nascer(g: Vector2) -> void:
 		var c := {no = no, k = b.k, i = i, s = 0.0, inv = not (v.fl & 1) and randf() < .5, v = 0.0, L = L, morto = 0.0, vis = vis, f = randf_range(.8, 1.1), par = 0.0}; c.v = _vmax(v) * c.f; carros.append(c); _luz(c); _pos(c, true)
 		no.body_entered.connect(func(_x): pass)
 		return
-func _vmax(v: Dictionary) -> float: return ([27.0, 23.0, 16.0, 13.0, 10.0, 11.0, 6.0, 6.0][v.cl]) * ([1.0, .75, .62][v.sf])
+func _vmax(v: Dictionary) -> float: return minf([27.0, 23.0, 16.0, 13.0, 10.0, 11.0, 6.0, 6.0][v.cl] * [1.0, .75, .62][v.sf], v.vel / 3.6 * 1.08 if v.vel else 99.0)
 func _luz(c: Dictionary) -> void: c.vis.farol.emission_energy_multiplier = .1 + noite * 5; c.vis.lanterna.emission_energy_multiplier = .15 + noite * 1.5
 func luzes(n: float) -> void:
 	if absf(n - noite) < .1: return
@@ -62,7 +65,9 @@ func _pos(c: Dictionary, teleporta := false) -> bool:
 	for j in n - 1:
 		var a := Q[n - 1 - j] if c.inv else Q[j]; var e := Q[n - 2 - j] if c.inv else Q[j + 1]; var l := a.distance_to(e)
 		if s > l: s -= l; continue
-		var d := (e - a) / maxf(l, .01); var lat: float = v.w * (.25 if not (v.fl & 1) else .22 * (1 if c.f > .95 else -1)); var p := a + d * s + Vector2(-d.y, d.x) * lat; var W := Vector2(c.k) * Mundo.CS + p; var y := mundo.altura(W); var y2 := mundo.altura(W + d * 2.0); var alvo := Transform3D(Basis.looking_at(Vector3(d.x, (y2 - y) / 2.0, d.y)), mundo.local(W, y + .04)); var no: RigidBody3D = c.no
+		var d := (e - a) / maxf(l, .01); var lat: float = v.w * ((.25 if v.fl >> 5 != 3 else 1.8 / v.w) if not (v.fl & 1) else (.19 if v.fl >> 5 != 2 else (.55 + 5.32 - v.w * .5) / v.w if c.f < .95 else (.55 + 1.8 - v.w * .5) / v.w) * (1.0 if v.fl >> 5 == 2 or c.f > .95 else -1.0)); var p := a + d * s + Vector2(-d.y, d.x) * lat; var W := Vector2(c.k) * Mundo.CS + p; var y := mundo.altura(W); var y2 := mundo.altura(W + d * 2.0)
+		if v.y.size(): var ya: float = v.y[n - 1 - j if c.inv else j]; var yb: float = v.y[n - 2 - j if c.inv else j + 1]; y = lerpf(ya, yb, s / maxf(l, .01)); y2 = y + (yb - ya) / maxf(l, .5) * 2.0
+		var alvo := Transform3D(Basis.looking_at(Vector3(d.x, (y2 - y) / 2.0, d.y)), mundo.local(W, y + .04)); var no: RigidBody3D = c.no
 		if teleporta: no.transform = alvo; no.reset_physics_interpolation()
 		else: no.transform = Transform3D(no.transform.basis.orthonormalized().slerp(alvo.basis, .14), Vector3(lerpf(no.position.x, alvo.origin.x, .3), alvo.origin.y, lerpf(no.position.z, alvo.origin.z, .3)))
 		return true
