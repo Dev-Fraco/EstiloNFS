@@ -8,6 +8,7 @@ from scipy import ndimage as ndi
 from scipy.spatial import cKDTree
 sys.path.insert(0,os.path.dirname(os.path.abspath(__file__)))
 import casas, satelite, io
+import cedro
 from PIL import Image
 D=sys.argv[1]; SAT=satelite.Satelite(D); OUT=os.path.join(os.path.dirname(os.path.abspath(__file__)),'../game/data')
 T0=time.time()
@@ -248,6 +249,8 @@ for i in keep:
         if k==len(P)-1 or cnt[tuple(P[k])]>1:
             seg=P[s:k+1]; s=k
             if len(seg)>1 and np.abs(seg[0]-seg[-1]).sum()+len(seg)>2.2: pieces.append(shapely.LineString(seg)); pr.append(rec[i]); orig.append(i)
+# caminho real da portaria ate a barragem, contornando a Pedra Faladeira
+_a=np.array(cedro.CAMINHO.coords); _p,_e=min(((k,e) for k,g in enumerate(pieces) for e in(0,-1)),key=lambda v:math.dist(pieces[v[0]].coords[v[1]],_a[0])); _a[0]=pieces[_p].coords[_e]; log('caminho do Cedro ligado na rua a',math.dist(_a[0],cedro.CAMINHO.coords[0])); _g=shapely.segmentize(shapely.LineString(_a),8); pieces.append(_g); pr.append(type(pr[_p])([6,TER,0,3.6,*pr[_p][4:]])); orig.append(orig[_p])
 pieces=np.array(pieces); log('pedacos',len(pieces)); pt=shapely.STRtree(pieces); phw=np.array([p[3]/2 for p in pr])
 surfm=collections.Counter()
 for g,p in zip(pieces,pr): surfm[p[1]]+=g.length/1000
@@ -290,20 +293,8 @@ sl=samp(slope,fx,fz); rk=np.maximum(rk,np.clip((sl-.32)/.2,0,1)); rk[fz<lz(-4.05
 for g in sand: sd[ptree.query(g,predicate='contains')]=1
 urb=np.clip((bt.query_ball_point(np.column_stack([fx,fz]),70,return_length=True,workers=-1)-3)/16,0,1)
 urb=np.where(mud>0,0,urb); log('relevo ok')
-# ---- barragem do Cedro: medidas SBRH/COGERH 415 m x 4 m x 20 m, raio 254 m
-A=np.array([float(lx(-39.06484)),float(lz(-4.97945))]);Bp=np.array([float(lx(-39.06165)),float(lz(-4.97722))])
-crest=lvl+2.0
-# arco: passa pelo passeio do OSM; alarga ate 415 m com raio 254
-wk=np.array([[-39.06449,-4.97935],[-39.06412,-4.97898],[-39.06401,-4.97861],[-39.06386,-4.97831],[-39.06362,-4.97799],[-39.06334,-4.97773],[-39.06307,-4.97754],[-39.06291,-4.97744],[-39.06273,-4.97737],[-39.06239,-4.97726],[-39.06183,-4.97719]])
-wx=np.column_stack([lx(wk[:,0]),lz(wk[:,1])]); M=np.column_stack([2*wx,np.ones(len(wx))]); s_=np.linalg.lstsq(M,(wx**2).sum(1),rcond=None)[0]; r_=math.sqrt(s_[2]+s_[0]**2+s_[1]**2); log('raio medido no OSM',r_,'corda',np.linalg.norm(wx[0]-wx[-1]))
-mc=wx.mean(0); vdir=mc-s_[:2]; vdir/=np.linalg.norm(vdir); apex=s_[:2]+vdir*r_; cen=apex-vdir*254.; a0=math.atan2(vdir[1],vdir[0]); ang=np.linspace(a0-207.5/254,a0+207.5/254,60)
-dam=np.column_stack([cen[0]+254*np.cos(ang),cen[1]+254*np.sin(ang)])
-dl_=shapely.LineString(dam)
-# pe da barragem: lado de jusante 20 m abaixo do topo no meio
-k=ptree.query(dl_.buffer(150),predicate='intersects'); q_=np.column_stack([fx[k],fz[k]]); dc=np.hypot(q_[:,0]-cen[0],q_[:,1]-cen[1]); sdm=dc-254; an=np.arctan2(q_[:,1]-cen[1],q_[:,0]-cen[0])-a0; an=(an+np.pi)%(2*np.pi)-np.pi; t=np.clip(np.abs(an)*254/207.5,0,1.4)
-flo=crest-20+20*np.clip(t,0,1)**2.2
-wd=np.clip(1-(np.abs(sdm)-25)/110,0,1)*(t<1.25); notdeep=wd>0
-h[k]=np.where(notdeep,h[k]*(1-wd)+np.minimum(flo,crest-.3)*wd,h[k])
+# ---- barragem, pedroes, casaroes e caminho do Cedro (tools/cedro.py)
+log('Cedro: crista - espelho',cedro.CRISTA-lvl); h=cedro.relevo(fx,fz,h,lvl); rk=np.where(cedro.verde(fx,fz)>0,cedro.encosta(fx,fz,rk,sl,noise(fx,fz,75.)),rk); dl_=cedro.LINHA; PEG=cedro.pegadas()
 # ---- Galinha Choca: tira o topo do relevo, a escultura em tamanho real entra por cima
 gp=np.array([float(lx(-39.0712387)),float(lz(-4.9862735))]); gd=np.hypot(fx-gp[0],fz-gp[1]); gbase=300.
 top=float(h[gd<60].max()); h=np.where(gd<190,np.minimum(h,gbase+ (h-gbase)*np.clip((gd-120)/70,0,1)),h); log('topo SRTM Galinha',top)
@@ -347,7 +338,7 @@ for it in range(7):
     w_=shapely.get_coordinates(shapely.line_interpolate_point(pieces[b_],shapely.line_locate_point(pieces[b_],shapely.points(cx[q_]))))-cx[q_]; fa=(w_*front[q_]).sum(1); la=(w_*np.column_stack([-front[q_][:,1],front[q_][:,0]])).sum(1); u,k_=np.unique(q_,return_index=True); fa,la=fa[k_],la[k_]
     pf_=np.abs(fa)/dep[u]>np.abs(la)/wid[u]; c1=np.where(pf_,.16*dep[u],0);c2=np.where(pf_,0,.16*wid[u]); dep[u]-=c1;wid[u]-=c2; cx[u]-=front[u]*(np.sign(fa)*c1/2)[:,None]+np.column_stack([-front[u][:,1],front[u][:,0]])*(np.sign(la)*c2/2)[:,None]; sel=ses
 log('blocos sobre o eixo da rua, retirados',int(fora.sum()))
-ok=~fora&(dep>1.6)&(wid>1.6)&(dep*wid>5.)&~shapely.dwithin(q0,dl_,6)&~shapely.dwithin(shapely.points(cx),CEDRO,4)
+ok=~fora&(dep>1.6)&(wid>1.6)&(dep*wid>5.)&~shapely.dwithin(q0,dl_,6)&~shapely.dwithin(shapely.points(cx),CEDRO,4)&~shapely.intersects(q0,PEG)
 # parte da frente: a que tem a fachada mais perto da rua; o resto e fundos (sem porta nem letreiro)
 df=shapely.distance(shapely.points(cx+front*(dep/2)[:,None]),pieces[near_])-phw[near_]; mn=np.full(len(Bg),1e9); np.minimum.at(mn,dn[ok],df[ok]); bd=density(cx[:,0],cx[:,1]); frente=(df<mn[dn]+1.2)&((df<13)|(bd<30))&(wid>2.6)
 hh=np.clip(CZ['h'][dn],2.6,95); hh=np.where(frente|(hh<5.5),hh,hh); ar=area_[dn]
@@ -411,7 +402,7 @@ for pi in order:
         Lp,Dp=rng.uniform(32,60)*2//4*4,rng.uniform(36,68)//4*4; o=a+n_*(wd_/2+(9 if cl<=3 else 3.5))
         p=[o-t_*Lp/2,o+t_*Lp/2,o+t_*Lp/2+n_*Dp,o-t_*Lp/2+n_*Dp]; pol=shapely.Polygon(p)
         cc=np.mean(p,0)
-        if len(btr.query_ball_point(cc,math.hypot(Lp,Dp)/2+4)) or len(pt.query(pol.buffer(1),predicate='intersects')) or clash(pol) or CEDRO.buffer(30).intersects(pol) or QX.distance(shapely.Point(cc))<0 and 0: continue
+        if len(btr.query_ball_point(cc,math.hypot(Lp,Dp)/2+4)) or len(pt.query(pol.buffer(1),predicate='intersects')) or clash(pol) or CEDRO.buffer(30).intersects(pol) or PEG.buffer(20).intersects(pol) or QX.distance(shapely.Point(cc))<0 and 0: continue
         hs=[hgt(*v_) for v_ in p]
         if None in hs or max(hs)-min(hs)>5: continue
         for i in range(int(pol.bounds[0]//250),int(pol.bounds[2]//250)+1):
@@ -450,7 +441,13 @@ bad|=shapely.dwithin(pp,dl_,14)
 P=P[~bad];u_=u_[~bad];s_k=s_k[~bad]; n2=noise(P[:,0],P[:,1],420.); r=rng.random(len(P)); coast=P[:,1]<lz(-3.95)
 # 0 carnauba 1 catingueira 2 mandacaru 3 juazeiro 4 coqueiro 5 arbusto seco
 t=np.where(r<.30,1,np.where(r<.74,5,np.where(r<.80,2,3))); t=np.where((n2>.55)&(r>.35),0,t); t=np.where(coast&(r<.45),4,t); t=np.where(s_k>0,4,t); t=np.where((u_>.3)&~coast,3,t); t=np.where((u_>.3)&coast&(r>=.45),3,t)
-tr=np.column_stack([P,t,rng.integers(0,256,len(P))]); log('vegetacao',len(tr),np.bincount(t))
+tr=np.column_stack([P,t,rng.integers(0,256,len(P))]); tr=tr[~shapely.intersects(shapely.points(tr[:,:2]),PEG)]
+# mata fechada do Cedro (areas de mata do mapa)
+_F=q(f"select geometry,class cls from '{D}/land.parquet' where class in ('wood','forest')")['g']; _F=[g for g in _F if g.intersects(shapely.Point(cedro.CENTRO).buffer(1500))]
+def _livre(p):
+    s_=shapely.points(p); k_=cid(p); o_=(k_>=0)&~shapely.intersects(s_,PEG)&~shapely.dwithin(s_,CEDRO,3); a_,b_=pt.query(s_,predicate='dwithin',distance=9.); o_[a_[shapely.distance(s_[a_],pieces[b_])<phw[b_]+2.2]]=0
+    d_,i_=cKDTree(bl[:,:2]).query(p,k=4); o_&=~(d_<np.hypot(bl[:,3],bl[:,4])[i_]/2+2).any(1); o_&=at(rk,p,np.maximum(k_,0))<.5; return o_
+_m=cedro.mata(rng,_F,_livre); _t=np.where(rng.random(len(_m))<.035,0,6); tr=np.vstack([tr[~((cedro.verde(tr[:,0],tr[:,1])>.5)&(cKDTree(_m).query(tr[:,:2])[0]<3))],np.column_stack([_m,_t,rng.integers(0,256,len(_m))])]); log('mata do Cedro',len(_m)); _s=t; log('vegetacao',len(tr),np.bincount(tr[:,2].astype(int)))
 lamps=[]
 for pj,(g,p) in enumerate(zip(pieces,pr)):
     if p[1]==TER or not p[2]&4 or p[0]>=6 or g.length<25: continue
@@ -543,12 +540,17 @@ for i,k_,g in zip(a_,b_,cl_):
                     Y=np.round((ya+20)*50)*2+pt_
             rp[k_].append((pr[i],C,Y))
 u16=lambda a:np.clip(np.round(a),0,65535).astype('<u2'); ANG=65535/(2*math.pi)
+# entorno do Cedro no verde das chuvas (as cenas de satelite sao da seca)
+def tinge(c_,x_,z_):
+    v_=cedro.verde(x_,z_)
+    if v_.max()<=0: return c_
+    l_=c_@[.3,.5,.2]; n_=noise(x_.ravel(),z_.ravel(),23.).reshape(x_.shape); n_=(n_-n_.min())/max(np.ptp(n_),1e-6); s_=np.clip((.40-l_)/.15,.0,1)*~shapely.contains_xy(CEDRO,x_,z_); g_=np.stack([l_*.66,l_*.88,l_*.24],-1)*(.55+.5*n_)[...,None]; w_=(v_*s_*.85)[...,None]; return c_*(1-w_)+g_*w_
 # cor real do chao: 4 m por ponto, sem os telhados (preenchidos com o chao em volta)
 def chao_(k):
     x_,z_=np.meshgrid(k[0]*CS+(np.arange(130)-.5)*4,k[1]*CS+(np.arange(130)-.5)*4); q_=sum(np.nan_to_num(SAT.cor(x_+a,z_+b)[:,:3],nan=0.) for a,b in((-1,-1),(1,-1),(-1,1),(1,1)))/4; r_=satelite.vivo(satelite.refletancia(q_)).reshape(130,130,3); m_=((SAT.altura(x_,z_)[1]<.35)&(q_[:,0]>0)).reshape(130,130)*1.
     m_*=(r_.mean(2)<.45); o_=r_*m_[...,None]
     for s_ in(2.,6.,20.): w_=ndi.gaussian_filter(m_,s_); f_=np.stack([ndi.gaussian_filter(r_[...,c_]*m_,s_) for c_ in range(3)],-1)/np.maximum(w_,1e-4)[...,None]; p_=np.clip(w_*3,0,1)[...,None]; o_=f_ if s_==2. else o_*pp_+f_*(1-pp_); pp_=p_ if s_==2. else np.maximum(pp_,p_)
-    o_=np.where(m_[...,None]>0,r_,o_); b_=io.BytesIO(); Image.fromarray((satelite.srgb(o_)*255).astype('u1')).save(b_,'WEBP',quality=62,method=2); return b_.getvalue()
+    o_=np.where(m_[...,None]>0,r_,o_); o_=tinge(o_,x_.reshape(130,130),z_.reshape(130,130)); b_=io.BytesIO(); Image.fromarray((satelite.srgb(o_)*255).astype('u1')).save(b_,'WEBP',quality=62,method=2); return b_.getvalue()
 import concurrent.futures as cf_
 for k_ in {(math.floor(a*CS/4096),math.floor(b*CS/4096)) for a,b in chunks}: SAT._ab(f'{k_[0]}_{k_[1]}'); SAT._ab(f'h{k_[0]}_{k_[1]}')
 with cf_.ThreadPoolExecutor(4) as ex_: chao=list(ex_.map(chao_,chunks))
@@ -582,7 +584,7 @@ open(OUT+'/longe.bin','wb').write(struct.pack('<ffII',fx0,fz0,nx,nzz)+zlib.compr
 _i=sorted({(math.floor(a*CS/4096),math.floor(b*CS/4096)) for a,b in chunks}); i0,j0=min(a for a,b in _i),min(b for a,b in _i); L_=np.zeros(((max(b for a,b in _i)-j0+1)*64,(max(a for a,b in _i)-i0+1)*64,3)); M_=np.zeros(L_.shape[:2])
 for a,b in _i:
     A_=SAT._ab(f'{a}_{b}'); 
-    if A_ is not None: q_=np.asarray(A_[::4,::4,:3]).reshape(64,8,64,8,3).mean((1,3)); L_[(b-j0)*64:(b-j0+1)*64,(a-i0)*64:(a-i0+1)*64]=satelite.vivo(satelite.refletancia(q_)); M_[(b-j0)*64:(b-j0+1)*64,(a-i0)*64:(a-i0+1)*64]=q_[...,0]>0
+    if A_ is not None: q_=np.asarray(A_[::4,::4,:3]).reshape(64,8,64,8,3).mean((1,3)); _x,_z=np.meshgrid(a*4096+(np.arange(64)+.5)*64,b*4096+(np.arange(64)+.5)*64); L_[(b-j0)*64:(b-j0+1)*64,(a-i0)*64:(a-i0+1)*64]=tinge(satelite.vivo(satelite.refletancia(q_)),_x,_z); M_[(b-j0)*64:(b-j0+1)*64,(a-i0)*64:(a-i0+1)*64]=q_[...,0]>0
 ii_=ndi.distance_transform_edt(M_==0,return_distances=False,return_indices=True); F_=L_[ii_[0],ii_[1]]; B_=np.stack([ndi.gaussian_filter(F_[...,c_],9) for c_ in range(3)],-1); w_=ndi.gaussian_filter(M_,1.5)[...,None]*M_[...,None]; Image.fromarray((satelite.srgb(F_*w_+B_*(1-w_))*255).astype('u1')).save(OUT+'/chao_longe.webp',quality=80); json.dump([i0*4096,j0*4096,L_.shape[1]*64,L_.shape[0]*64],open(OUT+'/chao_longe.json','w'))
 # rota + pontos
 rc=shapely.get_coordinates(shapely.simplify(rl,2.5)); br122=0
@@ -602,7 +604,7 @@ sw=[k for k,i in enumerate(rids) if any((r_['ref'] or '')=='BR-122' for r_ in (R
 if sw: k122=shapely.LineString(route[:sw[0]+2]).length/1000
 def town(lon,lat): p=shapely.Point(float(lx(lon)),float(lz(lat))); return rl.project(p)/1000
 json.dump({'rota':[[round(a,1),round(b,1)] for a,b in rc],'km':round(rl.length/1000,1),'km_br122':round(k122,1),
- 'pontos':[['Fortaleza - Centro',onroute(.6)],['BR-116 - Messejana',onroute(town(-38.492,-3.831))],['BR-116 - Horizonte',onroute(town(-38.486,-4.095))],['BR-116 - Chorozinho',onroute(town(-38.497,-4.300))],['BR-122 - Sertão',onroute(rl.length/1000-38)],['Quixadá - Entrada',onroute(rl.length/1000-5)],['Quixadá - Centro',onroute(rl.length/1000-.3)],['Açude do Cedro',place(ced)],['Galinha Choca - carroçal',place(gal)],['Fazendas - carroçal',fazenda],['Quixadá - Bairro de calçamento',bairro]],
+ 'pontos':[['Fortaleza - Centro',onroute(.6)],['BR-116 - Messejana',onroute(town(-38.492,-3.831))],['BR-116 - Horizonte',onroute(town(-38.486,-4.095))],['BR-116 - Chorozinho',onroute(town(-38.497,-4.300))],['BR-122 - Sertão',onroute(rl.length/1000-38)],['Quixadá - Entrada',onroute(rl.length/1000-5)],['Quixadá - Centro',onroute(rl.length/1000-.3)],['Açude do Cedro',[-5484.,1031.2,1.571]],['Galinha Choca - carroçal',place(gal)],['Fazendas - carroçal',fazenda],['Quixadá - Bairro de calçamento',bairro]],
  'galinha':{'pos':[float(gp[0]),float(gp[1])],'base':gbase,'topo':top,'cabeca':[float(lx(-39.0704674)),float(lz(-4.98584))],'rabo':[float(lx(-39.0718928)),float(lz(-4.9866343))]},
- 'barragem':{'arco':[[round(float(a),2),round(float(b),2)] for a,b in dam],'topo':crest,'centro':[float(cen[0]),float(cen[1])]}},open(OUT+'/mapa.json','w'),ensure_ascii=False)
+ 'barragem':{'arco':[[round(float(a),2),round(float(b),2)] for a,b in cedro.EIXO[::2]],'topo':cedro.CRISTA}},open(OUT+'/mapa.json','w'),ensure_ascii=False)
 log('fim, BR-122 a partir do km',k122)

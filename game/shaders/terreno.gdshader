@@ -18,7 +18,7 @@ void fragment(){
 	vec3 s=mix(s1,s2,.42); s*=mix(.8,1.15,n); s=mix(s*vec3(.86,.74,.58),s*vec3(.66,.70,.40),smoothstep(.42,.68,g)); // capim seco -> verde ralo
 	c=mix(s,pd*vec3(1.30,1.10,.92)*1.15,smoothstep(.50,.80,n*.6+vn(p/3.)*.4)*.75); d=(texture(n_sertao,p/4.).rg*2.-1.)*.7;
 	if(COLOR.r>.01){ vec3 u=mix(pd*vec3(1.25,1.08,.95),texture(t_areia,p/4.).rgb*.75,.45)*mix(.8,1.1,n); c=mix(c,u,COLOR.r*.9); }
-	{ vec3 st=texture(t_chao,(p/4.+1.)/130.).rgb; { float ls=dot(st,vec3(.33)); st=mix(vec3(ls),st,mix(1.,.42,smoothstep(.95,1.25,st.g/max(st.r,.01)))); st.b=min(st.b,st.g*.80); } float vd=smoothstep(.95,1.18,st.g/max(st.r,.01)); // cor real; as texturas so dao o relevo fino
+	{ vec3 st=texture(t_chao,(p/4.+1.)/130.).rgb; { float ls=dot(st,vec3(.33)); st=mix(vec3(ls),st,mix(1.,.42,smoothstep(.95,1.25,st.g/max(st.r,.01))*smoothstep(.36,.55,st.b/max(st.g,.01)))); st.b=min(st.b,st.g*.80); } float vd=smoothstep(.95,1.18,st.g/max(st.r,.01)); // cor real; as texturas so dao o relevo fino
 		float f1=dot(mix(s1,s2,.42),vec3(.35,.45,.2))/max(dot(textureLod(t_sertao,p,9.).rgb,vec3(.35,.45,.2)),.01), f2=dot(pd,vec3(.35,.45,.2))/max(dot(textureLod(t_pedrisco,p,9.).rgb,vec3(.35,.45,.2)),.01); float f=mix(f2,f1,clamp(vd+smoothstep(.40,.60,n),0.,1.)); c=st*mix(1.,clamp(f,.35,1.9),.85)*1.5; }
 	if(COLOR.a>.01) c=mix(c,texture(t_areia,p/8.).rgb*1.15,COLOR.a);
 	if(COLOR.b>.01){ // leito seco: placas rachadas em duas escalas, mais claro na borda, capim no meio

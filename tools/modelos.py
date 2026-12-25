@@ -111,9 +111,10 @@ def folhas(P,F,C,rg,n,c,r,sz,col,qd=(0,.5)):
         for q,(u,v) in enumerate(((0,0),(1,0),(1,1),(0,1))): P.append(tuple(p+a*s*(u*2-1)+b*s*(v*2-1))); C.append(tuple(x*g for x in col)); U[i+q]=(qd[0]+u*.5,qd[1]+v*.5)
         F.append((i,i+1,i+2,i+3))
     return U
-def plantas():
+def plantas(so=None):
     rg=np.random.default_rng(5)
     def save(n,P,F,C,U={}):
+        if so and not n.startswith(so): return
         reset(); o=obj(n,P,F,[VM()],smooth=n in('juazeiro','mandacaru')); cols=np.array(C); ca=o.data.color_attributes.new('Col','FLOAT_COLOR','POINT')
         for i in range(len(o.data.vertices)): ca.data[i].color=(*cols[i],1)
         uv=o.data.uv_layers.new(name='UV')
@@ -161,6 +162,17 @@ def plantas():
     for x,y,z in((-.14,1.3,7.42),(.14,1.3,7.42),(.14,2.0,7.5),(-.14,2.0,7.5),(-.14,1.3,7.54),(.14,1.3,7.54),(.14,2.0,7.6),(-.14,2.0,7.6)): P.append((x,y,z)); C.append((1,.0,1))   # magenta = lampada
     F+=[(i,i+3,i+2,i+1),(i+4,i+5,i+6,i+7),(i,i+1,i+5,i+4),(i+1,i+2,i+6,i+5),(i+2,i+3,i+7,i+6),(i+3,i,i+4,i+7)]
     save('poste',P,F,C)
+    P,F,C=[],[],[]  # arvore de mata fechada: copa larga e cheia, miolo escuro
+    rg=np.random.default_rng(9); tube(P,F,C,[(0,0,-.6),(.1,0,2.2),(0,.15,4.2)],[.24,.18,.12],(.30,.25,.20),5)
+    import mathutils; bm=bmesh.new(); bmesh.ops.create_icosphere(bm,subdivisions=1,radius=1.); i=len(P)
+    for v in bm.verts: P.append((v.co.x*2.2,v.co.y*2.2,4.4+v.co.z*1.5)); C.append((.045,.085,.022))
+    F+=[tuple(i+v.index for v in f.verts) for f in bm.faces]; bm.free()
+    U=folhas(P,F,C,rg,60,(0,0,4.6),(3.35,3.35,2.5),1.6,(1.02,1.05,.80)); save('mata',P,F,C,U)
+    P,F,C=[],[],[]  # a mesma arvore vista de longe
+    tube(P,F,C,[(0,0,-.6),(0,0,3.)],[.24,.18],(.30,.25,.20),3); bm=bmesh.new(); bmesh.ops.create_icosphere(bm,subdivisions=1,radius=1.); bmesh.ops.delete(bm,geom=[f for f in bm.faces if f.calc_center_median().z<-.75],context='FACES'); i=len(P)
+    for v in bm.verts: P.append((v.co.x*2.9,v.co.y*2.9,4.4+v.co.z*2.1)); C.append((.045,.085,.022))
+    F+=[tuple(i+v.index for v in f.verts) for f in bm.faces]; bm.free()
+    U=folhas(P,F,C,rg,17,(0,0,4.8),(3.0,3.0,2.3),2.3,(1.02,1.05,.80)); save('mata_longe',P,F,C,U)
 def galinha():
     """Escultura da Pedra da Galinha Choca, escala 1:1. Eixo cabeca-rabo pelas posicoes do OSM."""
     from skimage import measure
@@ -180,7 +192,8 @@ def galinha():
     f=su(f,ell(86,0,97*k,21,13,13*k,.10),5)         # cabeca
     f=su(f,ell(106,0,90*k,14,7.5,7*k,-.35),4)        # bico
     f=su(f,ell(80,0,112*k,13,4.5,8*k),3)            # crista
-    f=su(f,ell(-72,0,72*k,46,20,17*k,-.95),9)       # rabo erguido
+    f=su(f,ell(-72,0,72*k,46,22,17*k,-.95),9)       # rabo erguido: paredao alto e largo, o ponto mais alto da pedra
+    f=su(f,ell(-84,0,66*k,30,27,50*k,-.10),8); f=su(f,ell(-68,-4,92*k,13,14,24*k,.12),5)
     f=su(f,ell(-96,0,102*k,20,11,10*k,-1.05),6)
     rg=np.random.default_rng(3); n=sum(a*(lambda q:q/q.std())(ndi.gaussian_filter(rg.standard_normal(X.shape),(s1,s1,s2))) for a,s1,s2 in((2.4,12,12),(1.5,5,5),(1.0,2.2,2.2),(1.3,2.2,11),(1.0,9,1.1)))
     F=f+n*np.clip((Z+75)/60,.3,1); v,fa,_,_=measure.marching_cubes(F,0.); FS=ndi.gaussian_filter(np.minimum(F,14),4); v=v*st+[-200,-150,-70]
@@ -194,3 +207,4 @@ if __name__=='__main__':
     w=sys.argv[1:] or ['bichos','galinha']; os.makedirs(OUT,exist_ok=True)
     if 'bichos' in w: bichos(); plantas()
     if 'galinha' in w: galinha()
+    if 'mata' in w: plantas('mata')

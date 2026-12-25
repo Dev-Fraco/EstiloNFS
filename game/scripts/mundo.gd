@@ -26,6 +26,7 @@ var no_longe: MeshInstance3D
 var longe_centro := Vector2(1e9, 1e9)
 var longe_task := -1
 var longe_novo = null
+var marcos_piso: Callable   # piso das construcoes unicas (crista da barragem)
 var marcos: Array = []      # [no, pos global Vector3 double via arrays]
 var corpos: Array = []
 var alvo_chave := Vector2i(99999, 99999)
@@ -63,10 +64,14 @@ func _mat(sh: String, p: Dictionary) -> ShaderMaterial:
 	for k in p: m.set_shader_parameter(k, p[k])
 	return m
 func _materiais() -> void:
-	var gr := {g_cor = _tx("rocha_cor.jpg"), g_nor = _tx("rocha_nor.jpg"), g_mac = _tx("rocha_macro_cor.jpg")}
+	var gr := {g_cor = _tx("rocha_cor.jpg"), g_nor = _tx("rocha_nor.jpg"), g_mac = _tx("rocha_macro_cor.jpg"), g_rui = _tx("ruido.png")}
 	mats.terreno = _mat("terreno", gr.merged({t_sertao = _tx("sertao_cor.jpg"), n_sertao = _tx("sertao_nor.jpg"), t_pedrisco = _tx("pedrisco_cor.jpg"), t_urbano = _tx("concreto_cor.jpg"), t_lama = _tx("lama_cor.jpg"), n_lama = _tx("lama_nor.jpg"), t_areia = _tx("areia_cor.jpg")}))
 	var cl: Array = JSON.parse_string(FileAccess.get_file_as_string("res://data/chao_longe.json")); mats.longe = _mat("longe", gr.merged({t_chao = load("res://data/chao_longe.webp"), area = Vector4(cl[0], cl[1], cl[2], cl[3])})); mats.rocha = _mat("rocha", gr)
-	mats.pedra = _mat("barragem", {cor = _tx("alvenaria_cor.jpg"), nor = _tx("alvenaria_nor.jpg"), piso = _tx("calcada_cor.jpg"), piso_n = _tx("calcada_nor.jpg")})
+	for e: Array in [["agua_pedra", 0, "rocha", Color.WHITE], ["seco", 1, "rocha", Color.WHITE], ["capa", 2, "concreto", Color.WHITE], ["torre", 0, "rocha", Color(1.5, 1.4, 1.2)], ["piso", 3, "concreto", Color.WHITE], ["galpao", 4, "rocha", Color.WHITE], ["chale", 10, "rocha", Color.WHITE], ["cantaria", 2, "concreto", Color(1.15, 1.1, 1.05)], ["telha", 5, "telha", Color.WHITE], ["caiado", 6, "reboco", Color(.86, .84, .78)], ["ocre", 6, "reboco", Color(.80, .62, .33)], ["madeira", 7, "", Color(.30, .19, .11)], ["madeira_azul", 7, "", Color(.13, .27, .36)], ["azul", 6, "reboco", Color(.10, .28, .55)], ["prata", 8, "", Color(.74, .75, .77)], ["ferro", 8, "", Color(.20, .18, .16)], ["coluna", 8, "", Color(.66, .65, .62)], ["poste", 8, "", Color(.52, .54, .56)], ["lampada", 9, "", Color.WHITE]]:
+		var pr := {tipo = e[1], cor = e[3]}
+		if e[2] != "": pr.tex = _tx(e[2] + "_cor.jpg"); pr.nor = _tx(e[2] + "_nor.jpg")
+		mats["c_" + e[0]] = _mat("cedro", pr)
+	mats.c_grade = _mat("gradil", {tex = _tx("gradil.png")}); mats.c_corrente = _mat("corrente", {}); mats.c_agua = _mat("agua", {ondas = _tx("ondas_nor.png")}); mats.c_pedra = mats.rocha; mats.c_pedrao = _mat("rocha", gr.merged({pedrao = 1.0}))
 	var con := StandardMaterial3D.new(); con.albedo_texture = _tx("concreto_cor.jpg"); con.normal_enabled = true; con.normal_texture = _tx("concreto_nor.jpg"); con.uv1_triplanar = true; con.uv1_scale = Vector3(.28, .28, .28); con.albedo_color = Color(1.05, 1.0, .94); con.roughness = .9; con.cull_mode = BaseMaterial3D.CULL_DISABLED; mats.concreto = con
 	mats.capim = _mat("capim", {folhas = _tx("folhas.png")})
 	var fio := StandardMaterial3D.new(); fio.albedo_color = Color(.02, .02, .02); fio.cull_mode = BaseMaterial3D.CULL_DISABLED; fio.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED; mats.fio = fio
@@ -77,14 +82,19 @@ func _materiais() -> void:
 		_mat("pista", {tex = _tx("calcada_cor.jpg"), nor = _tx("calcada_nor.jpg"), tipo = 3, camada = 0.0})]
 	for i in 7: mats["casa%d" % i] = _mat("casa", {reboco = _tx("reboco_cor.jpg"), reboco_n = _tx("reboco_nor.jpg"), descasca = _tx("descascado_cor.jpg"), tijolo = _tx("tijolo_cor.jpg"), tijolo_n = _tx("tijolo_nor.jpg"), telha = _tx("telha_cor.jpg"), telha_n = _tx("telha_nor.jpg"), fach = _tx("fachada_cor.png"), fach_n = _tx("fachada_nor.png"), tipo = i % 6})
 	mats.planta = _mat("planta", {folhas = _tx("folhas.png"), vento = 1.0, copa = 3.35})
+	mats.mata = _mat("planta", {folhas = _tx("folhas.png"), vento = .6, copa = 5.0})
 	mats.fixo = _mat("planta", {folhas = _tx("folhas.png")})
 	for e: Array in [["boi", Vector3(1.0, .66, .8)], ["bode", Vector3(.6, .34, 1.35)], ["cavalo", Vector3(1.25, .70, 1.2)]]: mats[e[0]] = _mat("planta", {folhas = _tx("folhas.png"), bicho = 1.0, ombro = e[1]})
 	mats.luz = _mat("luz_chao", {})
 
 func _prefabs() -> void:
 	for i in 7: malhas["casa%d" % i] = [_casa(i, true), _casa(i, false)]
-	for n in ["carnauba", "catingueira", "mandacaru", "juazeiro", "coqueiro", "moita", "cerca", "poste", "boi", "bode", "cavalo"]:
-		malhas[n] = _malha_glb(n, mats[n] if n in ["boi", "bode", "cavalo"] else mats.fixo if n in ["cerca", "poste", "mandacaru"] else mats.planta)
+	for n in ["carnauba", "catingueira", "mandacaru", "juazeiro", "coqueiro", "moita", "mata", "mata_longe", "cerca", "poste", "boi", "bode", "cavalo"]:
+		malhas[n] = _malha_glb(n, mats[n] if n in ["boi", "bode", "cavalo"] else mats.fixo if n in ["cerca", "poste", "mandacaru"] else mats.mata if n.begins_with("mata") else mats.planta)
+	# sombra da mata: so um volume opaco simples (a folha recortada na sombra custava 2/3 do quadro)
+	var es := SphereMesh.new(); es.radial_segments = 18; es.rings = 4; es.radius = 1.0; es.height = 2.0; var ae := es.get_mesh_arrays(); var ve: PackedVector3Array = ae[Mesh.ARRAY_VERTEX]
+	for i in ve.size(): var ac := atan2(ve[i].z, ve[i].x); ve[i] = ve[i] * Vector3(3.3, 2.4, 3.3) * (1.0 + .16 * sin(ac * 3.0 + ve[i].y * 2.0) + .13 * sin(ac * 7.0 + 1.0)) + Vector3(0, 4.7, 0)
+	ae[Mesh.ARRAY_VERTEX] = ve; var se := ArrayMesh.new(); se.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, ae); se.surface_set_material(0, StandardMaterial3D.new()); malhas.mata_sombra = se
 	var q := PlaneMesh.new(); q.size = Vector2(26, 26); q.material = mats.luz; malhas.luz = q
 
 func _malha_glb(n: String, m: Material) -> Mesh:
@@ -175,6 +185,7 @@ func piso(g: Vector2, y := INF) -> Dictionary:
 	if melhor > .7:
 		var o := clampi(roundi(p.y / ST), 0, N) * (N + 1) + clampi(roundi(p.x / ST), 0, N); var c: Color = b.cores[o]
 		r.tipo = LAMA if c.b > .5 else ROCHA if c.g > .5 else AREIA if c.a > .5 else FORA; r.via = -1
+	if r.tipo == FORA and marcos_piso.is_valid() and marcos_piso.call(g, y): r.tipo = CALCAMENTO
 	return r
 
 # ------------------------------------------------------------------ streaming
@@ -290,6 +301,12 @@ func _instalar(r: Dictionary) -> void:
 		elif e.nome in ["cerca", "moita", "boi", "bode", "cavalo"]: r.finos.append(mi); mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_ON if e.nome in ["boi", "bode", "cavalo"] else GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 		elif e.nome == "luz": mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 		else: r.sombra.append(mi)
+	for e: Array in r.mata:
+		for i in 3:
+			var mi := MultiMeshInstance3D.new(); mi.multimesh = e[2 + i]; mi.position = e[0]; mi.custom_aabb = e[1]; no.add_child(mi)
+			if i == 0: mi.visibility_range_end = 190; mi.visibility_range_end_margin = 12; mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+			elif i == 2: mi.visibility_range_end = 230; mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_SHADOWS_ONLY
+			else: mi.visibility_range_begin = 190; mi.visibility_range_begin_margin = 12; mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	r.casas = casas; blocos[r.k] = r; add_child(no)
 	for i in r.vias.size():
 		var P: PackedVector2Array = r.vias[i].p
@@ -337,15 +354,26 @@ func _montar(k: Vector2i) -> void:
 	o += nb * 16; r.caixas = cx
 	for t in 7: _mm(r, "casa%d" % t, malhas["casa%d" % t][1], lst[t], true)
 	# vegetacao
-	var NT := ["carnauba", "catingueira", "mandacaru", "juazeiro", "coqueiro", "moita"]; var lt := [[], [], [], [], [], []]; var duros := PackedVector2Array()
+	var NT := ["carnauba", "catingueira", "mandacaru", "juazeiro", "coqueiro", "moita", "mata"]; var lt := [[], [], [], [], [], [], []]; var duros := PackedVector2Array()
 	for i in nt:
 		var p := o + i * 6; var ts := d.decode_u16(p + 4); var t := ts & 255; var sd := (ts >> 8) / 255.0
-		if fracao_mato < 1.0 and fmod(sd * 97.0, 1.0) > fracao_mato: continue
-		var x := d.decode_u16(p) * sc; var z := d.decode_u16(p + 2) * sc; var a := sd * 40.0; var e2 := (.75 + .55 * fmod(sd * 13.7, 1.0)) * (1.5 if t == 5 else 1.0); var c := cos(a) * e2; var s := sin(a) * e2; var g := .8 + .4 * fmod(sd * 7.3, 1.0)
-		lt[t].append_array([c, 0.0, s, x, 0.0, e2, 0.0, h_bloco(H, x, z) - .08, -s, 0.0, c, z, g, g * (.92 + .16 * fmod(sd * 31.0, 1.0)), g, sd])
+		if fracao_mato < 1.0 and fmod(sd * 97.0, 1.0) > (fracao_mato if t != 6 else .6 if fracao_mato < .5 else 1.0): continue
+		var x := d.decode_u16(p) * sc; var z := d.decode_u16(p + 2) * sc; var a := sd * 40.0; var e2 := (.75 + .55 * fmod(sd * 13.7, 1.0)) * (1.5 if t == 5 else 1.0); var c := cos(a) * e2; var s := sin(a) * e2; var g := .8 + .4 * fmod(sd * 7.3, 1.0); var gr := g * (.92 + .16 * fmod(sd * 31.0, 1.0)); var ga := g
+		if t == 6: var tom := fmod(sd * 31.0, 1.0); e2 *= .92 + .35 * fmod(sd * 5.1, 1.0); c = cos(a) * e2; s = sin(a) * e2; g = .62 + .75 * tom; gr = .70 + .45 * tom; ga = .75 + .35 * fmod(sd * 3.7, 1.0)
+		lt[t].append_array([c, 0.0, s, x, 0.0, e2, 0.0, h_bloco(H, x, z) - .08, -s, 0.0, c, z, g, gr, ga, sd])
 		if t != 5: duros.append(Vector2(x, z))
 	o += nt * 6; r.duros = duros
 	for t in 6: _mm(r, NT[t], malhas[NT[t]], lt[t])
+	# mata em quadras de 128 m: perto a arvore cheia com sombra, longe a simplificada
+	r.mata = []; var qd := {}; var L6: Array = lt[6]
+	for i in L6.size() / 16: var q := Vector2i(int(L6[i * 16 + 3] / 128.0), int(L6[i * 16 + 11] / 128.0)); if not qd.has(q): qd[q] = []
+	for i in L6.size() / 16: qd[Vector2i(int(L6[i * 16 + 3] / 128.0), int(L6[i * 16 + 11] / 128.0))].append_array(L6.slice(i * 16, i * 16 + 16))
+	for q: Vector2i in qd:
+		var y0 := 1e9; var y1 := -1e9; var l: Array = qd[q]
+		for i in range(7, l.size(), 16): y0 = minf(y0, l[i]); y1 = maxf(y1, l[i])
+		var cen := Vector3(q.x * 128 + 64, (y0 + y1) * .5, q.y * 128 + 64)
+		for i in range(0, l.size(), 16): l[i + 3] -= cen.x; l[i + 7] -= cen.y; l[i + 11] -= cen.z
+		var tmp := {mms = []}; _mm(tmp, "mata", malhas.mata, l); _mm(tmp, "mata", malhas.mata_longe, l); _mm(tmp, "mata", malhas.mata_sombra, l); r.mata.append([cen, AABB(Vector3(-69, y0 - cen.y - 2, -69), Vector3(138, y1 - y0 + 14, 138)), tmp.mms[0].mm, tmp.mms[1].mm, tmp.mms[2].mm])
 	var ce := []
 	for i in nf:
 		var p := o + i * 8; var x := d.decode_u16(p) * sc; var z := d.decode_u16(p + 2) * sc; var a := d.decode_u16(p + 4) * ANG; var e2 := d.decode_u16(p + 6) * .01 / 4.0; var s := sin(a); var c := cos(a)

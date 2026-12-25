@@ -8,6 +8,7 @@ func _ready() -> void:
 	if A.has("trafego"): j.trafego_on = A.trafego == "1"; j.trafego.ligado = j.trafego_on
 	if A.has("escada"): j.escada = A.escada == "1"
 	if A.has("cor"): j.cor = int(A.cor)
+	if A.has("cedro"): j.cedro_cheio = A.cedro == "1"; j._cedro()
 	if A.has("carro"): j.sel = j.ids.find(A.carro) if not A.carro.is_valid_int() else int(A.carro); j._trocar()
 	j._rot()
 	if A.has("qual"): j.qual = int(A.qual); j._qualidade()
@@ -20,11 +21,13 @@ func _ready() -> void:
 	if A.has("dest"): _dest()
 	if A.has("toque"): _toque()
 	if A.has("medir"): _medir()
+	if A.has("custo"): _custo()
 	if A.has("lista"): _lista()
 func _lista() -> void: # varias fotos na mesma execucao
 	process_priority = 100; var ant := ""
 	for f: Dictionary in JSON.parse_string(FileAccess.get_file_as_string(A.lista)):
 		if f.has("hora"): j.hora = f.hora; j._luz()
+		if f.has("cheio"): j.cedro_cheio = f.cheio; j._cedro()
 		if f.has("carro") and (j.ids[j.sel] != f.carro or f.get("cor", 0) != j.cor or f.get("escada", false) != j.escada): j.sel = j.ids.find(f.carro); j.cor = f.get("cor", 0); j.escada = f.get("escada", false); j._trocar(); j.carro.freeze = false
 		var pq := str(f.get("px", ant))
 		if f.has("px") and pq != ant: j.mundo.mapa.pontos.append(["teste", [f.px, f.pz, f.get("pa", 0.0)]]); j.ir(j.mundo.mapa.pontos.size() - 1); ant = pq; j.menu.visible = false; get_viewport().disable_3d = true; await get_tree().process_frame; await get_tree().process_frame
@@ -37,7 +40,7 @@ func _lista() -> void: # varias fotos na mesma execucao
 		if A.has("cx"): _cam()
 		await RenderingServer.frame_post_draw; get_viewport().get_texture().get_image().save_png(f.foto); print("foto ", f.foto.get_file(), " ", (Time.get_ticks_msec() - t0) / 1000.0, "s prim ", Performance.get_monitor(Performance.RENDER_TOTAL_PRIMITIVES_IN_FRAME), " cham ", Performance.get_monitor(Performance.RENDER_TOTAL_DRAW_CALLS_IN_FRAME)); get_viewport().disable_3d = true
 	get_tree().quit()
-func _cam() -> void: var g := Vector2(float(A.cx), float(A.cz)); var y: float = j.mundo.altura(g); j.cam.position = j.mundo.local(g, y + float(A.cy)); j.cam.look_at(j.mundo.local(Vector2(float(A.ax), float(A.az)), float(A.get("ay", str(y + .5))))); j.cam.fov = float(A.get("fov", "60"))
+func _cam() -> void: var g := Vector2(float(A.cx), float(A.cz)); var y: float = j.mundo.altura(g); j.cam.position = j.mundo.local(g, float(A.cy) if float(A.cy) > 150 else y + float(A.cy)); j.cam.look_at(j.mundo.local(Vector2(float(A.ax), float(A.az)), float(A.get("ay", str(y + .5))))); j.cam.fov = float(A.get("fov", "60"))
 func _dest() -> void:
 	while not j.gps.pronto or j.carregando: await get_tree().process_frame
 	var p: Array = j.mundo.mapa.pontos[int(A.dest)] if A.dest.is_valid_int() else []; var g := Vector2(p[1][0], p[1][1]) if p.size() else Vector2(float(A.dest.split(",")[0]), float(A.dest.split(",")[1])); var fr: Vector3 = -j.carro.global_transform.basis.z; print("gps pronto em ", Time.get_ticks_msec() / 1000.0); var q := Time.get_ticks_usec()
@@ -88,7 +91,7 @@ func _process(_dt: float) -> void:
 	if A.has("foto"):
 		var tp: bool = not j.carregando and j.mundo.tudo_pronto(); get_viewport().disable_3d = not tp or (A.has("mapa"))
 		if t == 0 and tp: print("pronto em ", (Time.get_ticks_msec() - t0) / 1000.0)
-		if A.has("cx"): var g := Vector2(float(A.cx), float(A.cz)); var y: float = j.mundo.altura(g); j.cam.position = j.mundo.local(g, y + float(A.cy)); j.cam.look_at(j.mundo.local(Vector2(float(A.ax), float(A.az)), float(A.get("ay", str(y + .5))))); j.cam.fov = float(A.get("fov", "60"))
+		if A.has("cx"): var g := Vector2(float(A.cx), float(A.cz)); var y: float = j.mundo.altura(g); j.cam.position = j.mundo.local(g, float(A.cy) if float(A.cy) > 150 else y + float(A.cy)); j.cam.look_at(j.mundo.local(Vector2(float(A.ax), float(A.az)), float(A.get("ay", str(y + .5))))); j.cam.fov = float(A.get("fov", "60"))
 		if tp: t += 1
 		if t == int(A.get("esp", "8")): await RenderingServer.frame_post_draw; get_viewport().get_texture().get_image().save_png(A.foto); print("foto ", A.foto, " em ", (Time.get_ticks_msec() - t0) / 1000.0, "s  primitivas ", Performance.get_monitor(Performance.RENDER_TOTAL_PRIMITIVES_IN_FRAME), " chamadas ", Performance.get_monitor(Performance.RENDER_TOTAL_DRAW_CALLS_IN_FRAME)); get_tree().quit()
 
@@ -103,6 +106,11 @@ func _physics_process(dt: float) -> void:
 	pt += dt; var c: Carro = j.carro; var g: Vector2 = j.mundo.global2d(c.global_position); pico = maxf(pico, c.kmh)
 	if t100 == 0.0 and c.kmh > 100: t100 = pt
 	if A.piloto == "reto": c.acel = 1; c.freio = 0; c.dir = 0
+	elif A.piloto == "crista": # segue o eixo da barragem; com agua=1 joga o carro no acude no meio
+		var E: Array = j.mundo.get_meta("cedro").eixo; var im := 0; var dm := 1e18
+		for i in E.size(): var dd: float = Vector2(E[i][0], E[i][1]).distance_squared_to(g); if dd < dm: dm = dd; im = i
+		var al: Array = [-5457.5, 1029.5] if g.x < -5461.0 and g.y > 1015.0 else E[mini(im + 4, E.size() - 1)]; var l3: Vector3 = c.global_transform.affine_inverse() * j.mundo.local(Vector2(al[0], al[1]), c.global_position.y); c.dir = clampf(atan2(-l3.x, -l3.z) * 4, -1, 1); c.acel = 1.0 if c.kmh < (18.0 if im < 6 else float(A.get("vel", "50"))) and im < E.size() - 14 else 0.0; c.freio = 1.0 if im >= E.size() - 14 else 0.0
+		if A.has("agua") and im > 60 and not has_meta("caiu"): set_meta("caiu", 1); c.global_position += j.mundo.local(Vector2(E[im][0], E[im][1]) + Vector2(-9, -9), 0.0) - j.mundo.local(Vector2(E[im][0], E[im][1]), 0.0); print("NA AGUA ", g)
 	elif A.piloto == "curva": c.acel = 1.0 if c.kmh < 90 else 0.2; c.dir = 1.0 if pt > 8 else 0.0; c.mao = pt > 10 and pt < 11
 	elif A.piloto == "retao":
 		c.acel = 1; c.freio = 0; var e := Vector2(float(A.ex), float(A.ez)); var i2 := Vector2(float(A.px), float(A.pz)); var u := (e - i2).normalized(); var al2 := i2 + u * ((g - i2).dot(u) + 60 + c.kmh * .25); var l2: Vector3 = c.global_transform.affine_inverse() * j.mundo.local(al2, c.global_position.y); c.dir = clampf(atan2(-l2.x, -l2.z) * 6, -1, 1)
@@ -140,3 +148,16 @@ func _log() -> void:
 		if q.z < 0 and q.z > -300 and absf(q.x) < 25: fre += 1
 	print("t=%.0f kmh=%.0f pico=%.0f 0-100=%.1f km=%.2f desvio=%.1f piso=%d alt=%.2f up=%.2f chao=%d trafego=%d/%d batidas=%d blocos=%d y=%.0f frente=%d menor_dist=%.1f surgiu_a=%.0f" % [pt, c.kmh, pico, t100, r[0], r[1], c.piso.tipo, c.global_position.y - j.mundo.altura(g), c.global_basis.y.y, c.no_chao, j.trafego.carros.size(), j.trafego.meta, bat, j.mundo.blocos.size(), c.global_position.y, fre, j.trafego.perto_min, j.trafego.surgiu_min])
 	if pt > float(A.get("dur", "60")): get_tree().quit()
+func _custo() -> void: # tempo por quadro desligando uma parte de cada vez (vista fixa com cx/cz/ax/az)
+	get_viewport().disable_3d = true
+	while j.carregando or not j.mundo.tudo_pronto(): await get_tree().process_frame
+	get_viewport().disable_3d = false; j.set_process(false); get_viewport().scaling_3d_scale = 1.0; _cam(); var ced: Node3D = null; for m in j.mundo.marcos: if m[0].has_node("barragem"): ced = m[0]
+	var arv: Array = j.mundo.find_children("*", "MultiMeshInstance3D", true, false).filter(func(n): return n.multimesh and n.multimesh.mesh in [j.mundo.malhas.mata, j.mundo.malhas.mata_longe, j.mundo.malhas.mata_sombra]); var ag: Node3D = j.mundo.get_meta("cedro_agua")
+	var T := {tudo = [], so_folha = arv.filter(func(n): return n.multimesh.mesh == j.mundo.malhas.mata), so_sombra_mata = arv.filter(func(n): return n.multimesh.mesh == j.mundo.malhas.mata_sombra), agua = [ag], mata = arv, barragem = [ced.get_node("barragem"), ced.get_node("detalhe")], pedras = ["faladeira", "morro", "margem", "pombo"].map(func(n): return ced.get_node(n)), casaroes = [ced.get_node("casaroes")], cedro_todo = [ced], sombra = [j.sol]}
+	for k: String in T:
+		for n in T[k]: n.set("shadow_enabled" if n is Light3D else "visible", false)
+		for i in 1: await RenderingServer.frame_post_draw
+		var a := Time.get_ticks_msec(); for i in 2: await RenderingServer.frame_post_draw
+		print("CUSTO sem ", k, " ", (Time.get_ticks_msec() - a) / 2.0, " ms prim ", Performance.get_monitor(Performance.RENDER_TOTAL_PRIMITIVES_IN_FRAME))
+		for n in T[k]: n.set("shadow_enabled" if n is Light3D else "visible", true)
+	get_tree().quit()
