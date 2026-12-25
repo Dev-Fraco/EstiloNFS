@@ -46,7 +46,7 @@ func _ready() -> void:
 	for p in mapa.rota:
 		var v := Vector2(p[0], p[1])
 		if rota.size(): ac += rota[rota.size() - 1].distance_to(v)
-		rota.append(v); rota_km.append(ac / 1000.0)
+		rota.append(v); rota_km.append(ac / 1000.0 + mapa.km_ini)
 	var f := FileAccess.open("res://data/longe.bin", FileAccess.READ)
 	longe = {x = f.get_float(), z = f.get_float(), nx = f.get_32(), nz = f.get_32()}
 	longe.h = f.get_buffer(f.get_length() - 16).decompress(longe.nx * longe.nz * 2, FileAccess.COMPRESSION_DEFLATE)

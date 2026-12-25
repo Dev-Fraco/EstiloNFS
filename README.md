@@ -2,9 +2,10 @@
 
 Jogo de corrida em mapa aberto, estilo Need for Speed Underground 2, feito no **Godot 4.7.2** para Android. Projeto de aprendizado, sem publicação.
 
-## O que já tem (versão 0.6)
-- **Rota real Fortaleza → Quixadá em escala 1:1**, 166,5 km: BR-116 e, a partir do km 72, BR-122 (é assim na vida real).
-- **Casas nas coordenadas reais**: cerca de 365 mil construções, com contorno, altura e cor do telhado reais. O cadastro (Overture/OpenStreetMap/Google/Microsoft) é conferido com satélite: o que o satélite não confirma sai, e o que falta entra. Portas, janelas e cor das paredes são geradas no estilo da região.
+## O que já tem (versão 0.7)
+- **Só a cidade de Quixadá**, em tamanho real (15 × 10 km), com o Açude do Cedro, a Galinha Choca e a chegada pela BR-122.
+- **1.358 comércios e serviços com nome real** na fachada mais próxima do ponto do cadastro, 22 postos com nome, 27 praças com o contorno do mapa e a linha do trem.
+- **Casas nas coordenadas reais**: cerca de 20 mil construções, com contorno, altura e cor do telhado reais. O cadastro (Overture/OpenStreetMap/Google/Microsoft) é conferido com satélite: o que o satélite não confirma sai, e o que falta entra. Portas, janelas e cor das paredes são geradas no estilo da região.
 - **Chão com a cor real** do satélite CBERS-4A (4 m por ponto) e viadutos com rampas suaves.
 - **Açude do Cedro** refeito a partir de fotos: barragem em curva no contorno real do mapa, piso de cerâmica, gradil, colunas com correntes, torre das comportas, sangradouro, Pedra Faladeira e a mata do lado de baixo. Dá para dirigir por cima. No menu, escolha **seco** (padrão) ou **com água**.
 - **Casarões do Cedro**: galpões de pedra, chalé da administração, casarões e portal de entrada. As fachadas dos casarões são uma aproximação no estilo da época, não cópias.
@@ -17,7 +18,7 @@ Jogo de corrida em mapa aberto, estilo Need for Speed Underground 2, feito no **
 | Calçamento | bairros de casas de platibanda e telhado de barro |
 | Carroçal | sítios com alpendre, cercados com bois, bodes e cavalos, caatinga |
 
-- **Rodovia com dados reais**: pista dupla da BR-116 até a altura de Pacajus, pista simples depois, BR-122 estreita e sem acostamento; viadutos, alças, passarelas, defensas, postos, semáforos, paradas de ônibus, limites de velocidade, radares e marcos de km.
+- **BR-122 com dados reais**: pista estreita e sem acostamento, marcos de km, curvas sinalizadas e limites.
 - **GPS**: botão MAPA (ou toque no minimapa, ou tecla M) abre o mapa inteiro; toque num ponto ou escolha na lista, veja distância e tempo e inicie. A rota respeita a mão das ruas, avisa cada curva com o nome da rua e recalcula se você sair dela.
 - Sensibilidade do giro ajustável no menu (1 a 10).
 - **Carros reais**: Fiat Uno, VW Gol, Chevette, Fusca, Kombi, Hilux e Skyline R34. O Uno pode levar **escada no teto**: sem ela chega a 160 km/h, com ela a 680 km/h.
@@ -33,7 +34,7 @@ Controles no PC: setas ou WASD, Espaço (freio de mão), Shift (nitro), C (câme
 ## Estrutura
 - `game/scripts/` — `mundo.gd` (mapa em blocos de 512 m), `marcos.gd` (barragem, Galinha, placas), `carro.gd` (física), `trafego.gd`, `estrada.gd` (placas, postos, passarelas, radares), `gps.gd` (rota), `mapa_gps.gd` (tela do mapa), `hud.gd`, `principal.gd` (céu, câmera, menu), `rapidez.gd` (efeitos de velocidade), `teste.gd` (fotos e piloto automático).
 - `game/data/mundo.bin` — mapa pronto; `estrada.json` — sinalização; `malha.bin` — ruas do GPS. Todos gerados pelas ferramentas.
-- `tools/` — geradores em Python: `baixar_overture.py`, `gerar_mundo.py` (chama `estrada_gps.py` e `cedro.py`), `baixar_satelite.py`, `satelite.py` e `casas.py` (construções conferidas por satélite), `carros_reais.py` (prepara os carros), `modelos.py` (Blender/bpy), `sons.py`, `baixar_texturas.py`, `atlas.py` (portas, janelas e folhagem), `importar.py` (compressão e mipmaps; rode após trocar texturas).
+- `tools/` — geradores em Python: `baixar_overture.py`, `gerar_mundo.py` (chama `quixada.py`, `estrada_gps.py` e `cedro.py`), `baixar_satelite.py`, `satelite.py` e `casas.py` (construções conferidas por satélite), `carros_reais.py` (prepara os carros), `modelos.py` (Blender/bpy), `sons.py`, `baixar_texturas.py`, `atlas.py` (portas, janelas e folhagem), `importar.py` (compressão e mipmaps; rode após trocar texturas).
 
 ## Limites conhecidos
 - A altura dos viadutos é estimada (cerca de 6 m por nível); o mapa só informa onde eles estão.

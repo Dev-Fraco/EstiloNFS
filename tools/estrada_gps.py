@@ -34,7 +34,7 @@ ant=0;ult=-9
 for s_,v_ in vv:
     if v_ and s_>1.6 and (v_!=ant and s_-ult>.35 or s_-ult>7): poe('vel',s_+.03,hwr(s_)+1.3,1,n=str(v_)); poe('vel',s_+.05,hwr(s_)+1.3,-1,n=str(v_)); ant=v_;ult=s_
 for k_ in (16.5,18.8,25.8,27.301,56.7,70.44):   # fotossensores divulgados pelo DNIT/O Povo em jul/2026
-    s_=k_+KM0; vr=[v for a,v in vv if a<=s_ and v][-1]; poe('radar',s_,hwr(s_)+1.2,1,n=str(vr)); poe('vel',s_-.25,hwr(s_)+1.3,1,n=str(vr),radar=1)
+    s_=k_+KM0; vr=([60]+[v for a,v in vv if a<=s_ and v])[-1]; poe('radar',s_,hwr(s_)+1.2,1,n=str(vr)); poe('vel',s_-.25,hwr(s_)+1.3,1,n=str(vr),radar=1)
 # curvas fechadas
 s_=k122r-4; ult=-9
 while s_<total-3:
@@ -99,6 +99,7 @@ for k,g in enumerate(pieces):
             if len(L_)>2: E_.append(dict(t='muro',x=round(L_[0][0],1),z=round(L_[0][1],1),p=np.round(L_,1).tolist()))
             L_=[]
     if len(L_)>2: E_.append(dict(t='muro',x=round(L_[0][0],1),z=round(L_[0][1],1),p=np.round(L_,1).tolist()))
+E_+=LOJAS+pracas()+trilhos(); E_=[o for o in E_ if (math.floor(o['x']/CS),math.floor(o['z']/CS)) in cset]
 log('objetos da estrada',collections.Counter(o['t'] for o in E_))
 agua=[]
 for g in [CEDRO]+[g for g,s in water if g.area>120000]+OCEAN:

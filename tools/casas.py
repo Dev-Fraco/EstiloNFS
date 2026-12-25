@@ -22,7 +22,7 @@ def fatiar(P,dono,niveis=3):
         if not len(P): break
     return np.vstack(fim),np.concatenate(fd)
 def carregar(D,LON0,LAT0,KX,KY,filtro):
-    cf=f'{D}/cache_casas.pkl'
+    cf=f'{D}/cache_casas_qx.pkl'
     if os.path.exists(cf): return pickle.load(open(cf,'rb'))
     t=duckdb.sql(f"select geometry,height h,num_floors nf,class cl,sources[1].dataset ds from '{D}/bld2.parquet'").to_arrow_table()
     G=shapely.transform(shapely.from_wkb(t['geometry'].to_numpy()),lambda a:np.column_stack([(a[:,0]-LON0)*KX,-(a[:,1]-LAT0)*KY])); c=shapely.get_coordinates(shapely.centroid(G)); num=lambda k:np.nan_to_num(t[k].to_numpy().astype(float))
@@ -39,7 +39,7 @@ def carregar(D,LON0,LAT0,KX,KY,filtro):
 
 def faltantes(D,G,vias,meia,chunks,CS=512):
     """telhados que o satelite confirma mas o cadastro nao traz: ocupa a mancha construida com lotes alinhados a rua mais proxima"""
-    cf=f'{D}/cache_faltantes.pkl'
+    cf=f'{D}/cache_faltantes_qx.pkl'
     if os.path.exists(cf): return pickle.load(open(cf,'rb'))
     from rasterio import features; from affine import Affine
     S=Satelite(D); tg=shapely.STRtree(G); tv=shapely.STRtree(vias); O=[]; at=ac=0.

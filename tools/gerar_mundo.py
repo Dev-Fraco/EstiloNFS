@@ -61,8 +61,8 @@ rl=shapely.LineString(route); log('rota km',rl.length/1000)
 
 # ---------------------------------------------------------------- quais chunks existem
 def box(lon0,lat0,lon1,lat1): return shapely.box(float(lx(lon0)),float(lz(lat1)),float(lx(lon1)),float(lz(lat0)))
-QX=box(-39.100,-5.008,-38.965,-4.922); FOR=box(-38.560,-3.800,-38.465,-3.712)
-area=shapely.union_all([rl.buffer(1100,quad_segs=4),QX,FOR])
+QX=box(-39.100,-5.008,-38.965,-4.922)
+area=QX   # so a cidade de Quixada, com o Cedro e a Galinha Choca
 x0,z0,x1,z1=area.bounds
 chunks=[(i,j) for i in range(math.floor(x0/CS),math.ceil(x1/CS)) for j in range(math.floor(z0/CS),math.ceil(z1/CS))]
 cb=shapely.box(*(np.array([[i*CS,j*CS,i*CS+CS,j*CS+CS] for i,j in chunks]).T)); shapely.prepare(area)
@@ -84,7 +84,7 @@ def samp(A,x,z,o=1):
 W=q(f"select geometry,subtype st,class cls,names.primary nm from '{D}/water.parquet' where st_ok(subtype)" if 0 else f"select geometry,subtype st,class cls,names.primary nm from '{D}/water.parquet' where subtype in ('ocean','lake','pond','reservoir','river','water')")
 wp=[(g,n,s) for g,n,s in zip(W['g'],W['nm'],W['st']) if g.geom_type in('Polygon','MultiPolygon')]
 CEDRO=[g for g,n,s in wp if n=='Açude do Cedro'][0].buffer(0)
-OCEAN=[g.intersection(FOR.buffer(3000)).simplify(3) for g,n,s in wp if s=='ocean']
+OCEAN=[]
 water=[(g,s) for g,n,s in wp if n!='Açude do Cedro' and (g.area>2500) and s!='ocean']
 L=q(f"select geometry,class cls,names.primary nm from '{D}/land.parquet' where class in ('bare_rock','beach','sand','cliff')")
 rock=[g for g,k in zip(L['g'],L['cls']) if k=='bare_rock' and g.geom_type!='Point']; sand=[g for g,k in zip(L['g'],L['cls']) if k in('beach','sand') and g.geom_type!='Point']
@@ -129,7 +129,7 @@ with np.errstate(all='ignore'):
     _m=np.nanmedian(_c,1); _s=np.nanstd(_c[:,:,4],1); _r=(_m[:,:3]-satelite.NEVOA).clip(5); X_=np.column_stack([np.log(_r[:,0]/_r[:,1]),np.log(_r[:,1]/_r[:,2]),satelite.ndvi(_m)*2,np.log(_m[:,4].clip(5)),_s/60]); ok_=np.isfinite(X_).all(1); X_=np.where(np.isfinite(X_),X_,0); X_=(X_-X_[ok_].mean(0))/X_[ok_].std(0)
 _t=np.array([(R['sf'][i][0]['value'] if R['sf'][i] else '') or '' for i in keep]); _cl=np.array([R['cls'][i] for i in keep]); tr_=ok_&np.isin(_t,['paved','paving_stones','unpaved','gravel','dirt'])&~np.isin(_cl,['trunk','motorway','primary']); ehT=np.isin(_t,['unpaved','gravel','dirt'])
 pterra=np.full(len(keep),np.nan)
-for reg in(True,False):
+for reg in(False,):
     q_=tr_&(isF==reg); _,v_=cKDTree(X_[q_]).query(X_[ok_&(isF==reg)],k=25); pterra[ok_&(isF==reg)]=ehT[q_][v_].mean(1)
 log('piso pelo satelite: provavel terra',int((pterra>.55).sum()),'de',int(ok_.sum()))
 rec={}
@@ -240,7 +240,7 @@ for i in keep:
     m_=np.zeros(len(s_),bool)
     for _,_,a,b,_ in pi_: m_|=(s_>=a-3)&(s_<=b+3)
     eleva[i]=(s_,l_,m_)
-log('vias elevadas',len(eleva),'altura max',max(sobe.values()))
+log('vias elevadas',len(eleva),'altura max',max(sobe.values(),default=0))
 # desenha tudo em pedacos entre cruzamentos
 pieces=[];pr=[];orig=[]
 for i in keep:
@@ -362,20 +362,18 @@ seed=rng.integers(0,256,len(Bg))[dn]; bl=np.column_stack([cx,np.arctan2(front[:,
 KM0=1.42   # marco zero oficial e marcos quilometricos do mapa: km real = km do jogo - 1,42
 PL=q(f"select geometry,names.primary nm,basic_category bc,confidence cf from '{D}/places.parquet' where basic_category in ('gas_station','fueling_station') and confidence>.55")
 postos=[]
-def abre(p,tipo,nome,W_,D_):
+def abre(p,tipo,nome,W_,D_,rl=rl):   # o lugar livre mais perto do ponto real
     global bl
     s0=rl.project(p); a=np.array(rl.interpolate(s0).coords[0]); b=np.array(rl.interpolate(s0+4).coords[0]); t_=(b-a)/max(np.linalg.norm(b-a),.01); n_=np.array([-t_[1],t_[0]]); v=np.array(p.coords[0])-a; n_=n_*(1 if v@n_>=0 else -1)
-    for rec_ in range(14,90,3):
-        for ds in(0,18,-18,36,-36):
+    for rec_,ds in sorted([(r__,d__) for r__ in range(14,60,3) for d__ in range(-36,37,6)],key=lambda v:np.hypot(*(a+t_*v[1]+n_*v[0]-np.array(p.coords[0])))):
+        if 1:
             c_=a+t_*ds+n_*rec_; cs_=[c_+t_*W_/2*u+n_*D_/2*w_ for u,w_ in((-1,-1),(1,-1),(1,1),(-1,1))]; pol=shapely.Polygon(cs_)
             if len(pt.query(pol.buffer(4),predicate='intersects')) or (math.floor(c_[0]/CS),math.floor(c_[1]/CS)) not in cset or any(math.hypot(c_[0]-x['x'],c_[1]-x['z'])<60 for x in postos): continue
             alt=[terra(*x) for x in cs_]
             if max(alt)-min(alt)>2.5: continue
             f_=shapely.dwithin(shapely.points(bl[:,:2]),pol,1.) | (shapely.distance(shapely.points(bl[:,:2]),pol)<np.minimum(bl[:,3],bl[:,4])/2+1); bl=bl[~f_]
             postos.append(dict(t=tipo,x=round(c_[0],1),z=round(c_[1],1),a=round(math.atan2(-n_[0],-n_[1]),3),n=nome,y=round(max(alt),2))); return
-for g,nm in zip(PL['g'],PL['nm']):
-    if rl.distance(g)<150: abre(g,'posto',nm,30,22)
-abre(rl.interpolate((19+KM0)*1000),'prf','POLÍCIA RODOVIÁRIA FEDERAL',26,18); log('postos',len(postos))
+exec(open(os.path.join(os.path.dirname(os.path.abspath(__file__)),'quixada.py')).read())
 # ---------------------------------------------------------------- cercados e animais (interior)
 hts=dict(zip(chunks,H))
 def hgt(x,z):
@@ -472,7 +470,7 @@ for k in perto_: sobe.setdefault(k,0.)
 hs_={k:ha_[k]+sobe.get(k,0.) for k in ha_}; livres=[k for k in sobe if k in hs_]; hr_=dict(hs_); piso_=set()
 for i,a,b,t in alvo:
     e=R['g'][i].length/max(denso[i][0][-1],.01); piso_|={k for s1,k in zip(*denso[i]) if a-4<=s1*e<=b+4}
-def incl(H): x=np.array([abs(H[u]-H[v])/l for u in livres for v,l in G_[u] if v in H and l>6]); return np.percentile(x,[50,90,99,100]).round(3)
+def incl(H): x=np.array([abs(H[u]-H[v])/l for u in livres for v,l in G_[u] if v in H and l>6]); return np.percentile(x if len(x) else [0.],[50,90,99,100]).round(3)
 log('inclinacao antes',incl(hs_))
 def suaviza(n_it,presos=()):
     for it_ in range(n_it):
@@ -587,7 +585,7 @@ for a,b in _i:
     if A_ is not None: q_=np.asarray(A_[::4,::4,:3]).reshape(64,8,64,8,3).mean((1,3)); _x,_z=np.meshgrid(a*4096+(np.arange(64)+.5)*64,b*4096+(np.arange(64)+.5)*64); L_[(b-j0)*64:(b-j0+1)*64,(a-i0)*64:(a-i0+1)*64]=tinge(satelite.vivo(satelite.refletancia(q_)),_x,_z); M_[(b-j0)*64:(b-j0+1)*64,(a-i0)*64:(a-i0+1)*64]=q_[...,0]>0
 ii_=ndi.distance_transform_edt(M_==0,return_distances=False,return_indices=True); F_=L_[ii_[0],ii_[1]]; B_=np.stack([ndi.gaussian_filter(F_[...,c_],9) for c_ in range(3)],-1); w_=ndi.gaussian_filter(M_,1.5)[...,None]*M_[...,None]; Image.fromarray((satelite.srgb(F_*w_+B_*(1-w_))*255).astype('u1')).save(OUT+'/chao_longe.webp',quality=80); json.dump([i0*4096,j0*4096,L_.shape[1]*64,L_.shape[0]*64],open(OUT+'/chao_longe.json','w'))
 # rota + pontos
-rc=shapely.get_coordinates(shapely.simplify(rl,2.5)); br122=0
+_q=rl.intersection(QX.buffer(-50)); _q=max(shapely.get_parts(_q),key=lambda v:v.length); KI=rl.project(shapely.Point(_q.coords[0]))/1000; rc=shapely.get_coordinates(shapely.simplify(_q,1.)); br122=0
 s=0;first=None
 for i in rids:
     rt=[r_['ref'] for r_ in (R['rt'][i] or []) if r_['ref']]
@@ -603,8 +601,10 @@ fazenda=melhor(np2*1.,(sfp==TER)&(lg>120)&(np.hypot(mp[:,0],mp[:,1])<30000)); ba
 sw=[k for k,i in enumerate(rids) if any((r_['ref'] or '')=='BR-122' for r_ in (R['rt'][i] or []))]; k122=0
 if sw: k122=shapely.LineString(route[:sw[0]+2]).length/1000
 def town(lon,lat): p=shapely.Point(float(lx(lon)),float(lz(lat))); return rl.project(p)/1000
+def rua(lon,lat):   # na rua mais perto do lugar, no sentido dela
+    p=shapely.Point(float(lx(lon)),float(lz(lat))); k=[u for u in pt.query(p.buffer(90)) if pr[u][0]<=5 and pieces[u].length>25]; g=pieces[min(k,key=lambda u:pieces[u].distance(p))]; s=min(max(g.project(p),4),g.length-9); a=g.interpolate(s);b=g.interpolate(s+4); return [round(a.x,1),round(a.y,1),round(math.atan2(b.x-a.x,b.y-a.y),3)]
 json.dump({'rota':[[round(a,1),round(b,1)] for a,b in rc],'km':round(rl.length/1000,1),'km_br122':round(k122,1),
- 'pontos':[['Fortaleza - Centro',onroute(.6)],['BR-116 - Messejana',onroute(town(-38.492,-3.831))],['BR-116 - Horizonte',onroute(town(-38.486,-4.095))],['BR-116 - Chorozinho',onroute(town(-38.497,-4.300))],['BR-122 - Sertão',onroute(rl.length/1000-38)],['Quixadá - Entrada',onroute(rl.length/1000-5)],['Quixadá - Centro',onroute(rl.length/1000-.3)],['Açude do Cedro',[-5484.,1031.2,1.571]],['Galinha Choca - carroçal',place(gal)],['Fazendas - carroçal',fazenda],['Quixadá - Bairro de calçamento',bairro]],
+ 'km_ini':round(KI,3),'pontos':[[n_,p_] for n_,p_ in (('Centro - Praça Coronel Nanan',rua(-39.01301,-4.97003)),('Praça do Chalé da Pedra',rua(-39.01426,-4.97138)),('Praça da Estação',rua(-39.01253,-4.96806)),('Praça da Catedral',rua(-39.01745,-4.9682)),('Praça do Ginásio',rua(-39.02562,-4.96796)),('Entrada da cidade - BR-122',onroute(rl.length/1000-4.2)),('Bairro de calçamento',bairro),('Açude do Cedro',[-5484.,1031.2,1.571]),('Galinha Choca - carroçal',place(gal)),('Fazendas - carroçal',fazenda))],
  'galinha':{'pos':[float(gp[0]),float(gp[1])],'base':gbase,'topo':top,'cabeca':[float(lx(-39.0704674)),float(lz(-4.98584))],'rabo':[float(lx(-39.0718928)),float(lz(-4.9866343))]},
  'barragem':{'arco':[[round(float(a),2),round(float(b),2)] for a,b in cedro.EIXO[::2]],'topo':cedro.CRISTA}},open(OUT+'/mapa.json','w'),ensure_ascii=False)
 log('fim, BR-122 a partir do km',k122)

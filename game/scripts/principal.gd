@@ -104,10 +104,10 @@ func _process(dt: float) -> void:
 func _info(g: Vector2) -> void:
 	if not jogando: return
 	var r := mundo.na_rota(g); var t := ""
-	if r[1] < 60: t = ("%s · km %.1f · Quixadá a %.1f km" % ["BR-116" if r[0] < mundo.mapa.km_br122 else "BR-122", r[0] - (1.42 if r[0] < mundo.mapa.km_br122 else mundo.mapa.km_br122), mundo.mapa.km - r[0]]) if r[0] > 1.42 else "Fortaleza · Quixadá a %.1f km" % (mundo.mapa.km - r[0])
+	if r[1] < 40 and mundo.mapa.km - r[0] > 1.5: t = "BR-122 · km %.1f · Centro a %.1f km" % [r[0] - mundo.mapa.km_br122, mundo.mapa.km - r[0]]
 	else:
 		var m := 1e18; for p in mundo.mapa.pontos: var e := Vector2(p[1][0], p[1][1]).distance_squared_to(g); if e < m: m = e; t = "Perto de " + p[0]
-	if gps.ativo and t.contains(" · Quixadá"): t = t.split(" · Quixadá")[0]
+	if gps.ativo and t.contains(" · Centro"): t = t.split(" · Centro")[0]
 	hud.info = {local = t, hora = "%02d:%02d" % [int(hora), int(fmod(hora, 1.0) * 60)]}
 func _luz() -> void:
 	var el := sin((hora - 6.0) / 12.0 * PI); noite = smoothstep(.14, -.10, el); var p := smoothstep(.55, .02, el) * (1 - noite); RenderingServer.global_shader_parameter_set("noite", noite)
@@ -141,7 +141,7 @@ func _menu(cl: CanvasLayer) -> void:
 	tela = Label.new(); tela.set_anchors_and_offsets_preset(Control.PRESET_CENTER_BOTTOM); tela.grow_horizontal = Control.GROW_DIRECTION_BOTH; tela.position.y -= 70; tela.add_theme_font_size_override("font_size", 28); tela.add_theme_constant_override("outline_size", 8); tela.add_theme_color_override("font_outline_color", Color(0, 0, 0, .6)); cl.add_child(tela)
 	var pn := PanelContainer.new(); var sb := StyleBoxFlat.new(); sb.bg_color = Color(.03, .05, .08, .86); sb.border_width_right = 5; sb.border_color = Color(1, .62, .08); sb.content_margin_left = 44; sb.content_margin_right = 34; sb.content_margin_top = 22; sb.content_margin_bottom = 22; pn.add_theme_stylebox_override("panel", sb); pn.set_anchors_and_offsets_preset(Control.PRESET_LEFT_WIDE); pn.custom_minimum_size.x = 660; menu.add_child(pn)
 	var vb := VBoxContainer.new(); vb.add_theme_constant_override("separation", 12); vb.alignment = BoxContainer.ALIGNMENT_CENTER; pn.add_child(vb)
-	var t := Label.new(); t.text = "ASFALTO & CARROÇAL"; t.add_theme_font_size_override("font_size", 40); t.add_theme_color_override("font_color", Color(1, .68, .12)); vb.add_child(t); var st := Label.new(); st.text = "Fortaleza → Quixadá pela BR-116"; st.add_theme_font_size_override("font_size", 20); vb.add_child(st)
+	var t := Label.new(); t.text = "ASFALTO & CARROÇAL"; t.add_theme_font_size_override("font_size", 40); t.add_theme_color_override("font_color", Color(1, .68, .12)); vb.add_child(t); var st := Label.new(); st.text = "Quixadá, Ceará · mapa em tamanho real"; st.add_theme_font_size_override("font_size", 20); vb.add_child(st)
 	var par := func() -> HBoxContainer: var h := HBoxContainer.new(); h.add_theme_constant_override("separation", 18); vb.add_child(h); return h
 	_linha(vb, "carro", "Carro", func(d): sel = posmod(sel + d, ids.size()); _trocar(); carro.freeze = true)
 	_linha(vb, "lugar", "Local", func(d): ir(posmod(lugar + d, mundo.mapa.pontos.size())))
