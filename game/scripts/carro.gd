@@ -2,15 +2,23 @@ class_name Carro
 extends RigidBody3D
 ## Fisica arcade: 4 molas por raio, aderencia por piso, cambio automatico, nitro.
 const FICHAS := {
-	gorila = {nome = "Gorila GT 1.8", tipo = "Popular", massa = 940.0, cv = 125.0, vmax = 198.0, grip = 1.02, trac = 0},
-	uninho = {nome = "Uninho Turbo", tipo = "Popular", massa = 850.0, cv = 118.0, vmax = 190.0, grip = 1.0, trac = 0},
-	chevara = {nome = "Chevara SL", tipo = "Popular", massa = 960.0, cv = 122.0, vmax = 188.0, grip = .96, trac = 1},
-	opalina = {nome = "Opalina SS 6", tipo = "Clássico", massa = 1180.0, cv = 190.0, vmax = 216.0, grip = .97, trac = 1},
-	skaia = {nome = "Skaia R-Spec", tipo = "Importado", massa = 1420.0, cv = 330.0, vmax = 262.0, grip = 1.18, trac = 2}}
+	uno = {nome = "Fiat Uno Mille", tipo = "Popular", massa = 850.0, cv = 66.0, vmax = 160.0, grip = 1.0, trac = 0},
+	gol = {nome = "VW Gol GTS", tipo = "Popular", massa = 940.0, cv = 125.0, vmax = 185.0, grip = 1.02, trac = 0},
+	chevette = {nome = "Chevrolet Chevette SL", tipo = "Clássico", massa = 910.0, cv = 122.0, vmax = 178.0, grip = .96, trac = 1},
+	fusca = {nome = "VW Fusca", tipo = "Clássico", massa = 820.0, cv = 75.0, vmax = 150.0, grip = .95, trac = 1},
+	kombi = {nome = "VW Kombi", tipo = "Clássico", massa = 1150.0, cv = 80.0, vmax = 135.0, grip = .92, trac = 1},
+	hilux = {nome = "Toyota Hilux", tipo = "Picape", massa = 1650.0, cv = 165.0, vmax = 175.0, grip = 1.0, trac = 2},
+	skyline = {nome = "Nissan Skyline GT-R R34", tipo = "Importado", massa = 1540.0, cv = 420.0, vmax = 280.0, grip = 1.18, trac = 2}}
+# Uno com escada no teto: a lenda diz que nenhum carro ultrapassa
+const ESCADA := {nome = "Fiat Uno com escada", cv = 4200.0, vmax = 680.0, grip = 1.75, trac = 2, puxao = 25.0, rolagem = .42}
+static var _medidas := {}
+static func medidas(n: String) -> Dictionary:
+	if _medidas.is_empty(): _medidas = JSON.parse_string(FileAccess.get_file_as_string("res://models/carros.json"))
+	return _medidas[n]
 const ADER := {0: 1.16, 1: .94, 2: .70, 3: .66, 4: .85, 5: .58, 6: .52}
 const RESIST := {0: .012, 1: .020, 2: .030, 3: .05, 4: .03, 5: .05, 6: .09}
 var mundo: Mundo
-var id := "gorila"
+var id := "uno"
 var F: Dictionary
 var J: Dictionary
 var rodas: Array = []       # [no, pos local, comp anterior, no chao, giro]
@@ -23,9 +31,10 @@ var _t := 0; var _pt := 0.0
 var poeira: Array = []
 var sons := {}
 var farois: Array = []
-var mat_luz: StandardMaterial3D; var mat_freio: StandardMaterial3D; var mat_pintura: StandardMaterial3D
+var vis := {}; var escada := false
 var cor := Color(.75, .03, .03)
-var no_chao := 0
+var _vant := Vector3.ZERO; var _bal := Vector2.ZERO
+var no_chao := 0; var _lz := 0.0
 var capotado := 0.0
 
 func _init() -> void:
@@ -33,32 +42,64 @@ func _init() -> void:
 	linear_damp_mode = RigidBody3D.DAMP_MODE_REPLACE; angular_damp_mode = RigidBody3D.DAMP_MODE_REPLACE; linear_damp = 0.0; angular_damp = .6
 	var pm := PhysicsMaterial.new(); pm.friction = .25; pm.bounce = .12; physics_material_override = pm
 
-static func visual(n: String, c: Color) -> Dictionary:
-	var g: Node3D = load("res://models/%s.glb" % n).instantiate(); var r := {no = g}
-	var cor_m: MeshInstance3D = g.find_child("Carroceria*", true, false); cor_m.mesh = cor_m.mesh.duplicate()
-	for s in cor_m.mesh.get_surface_count():
-		var m: StandardMaterial3D = cor_m.mesh.surface_get_material(s).duplicate(); cor_m.mesh.surface_set_material(s, m)
-		match m.resource_name:
-			"Pintura": m.albedo_color = c; m.metallic = .35; m.roughness = .25; m.clearcoat_enabled = true; m.clearcoat = .8; m.clearcoat_roughness = .08; r.pintura = m
-			"Farol": m.emission_enabled = true; m.emission = Color(1, .95, .8); m.emission_energy_multiplier = 0.0; r.farol = m
-			"Lanterna": m.emission_enabled = true; m.emission = Color(1, .03, .02); m.emission_energy_multiplier = .1; r.lanterna = m
-			"Letreiro": m.emission_enabled = true; m.emission_energy_multiplier = .8
-			"Cromado": m.metallic = .9
-	var rd: Node3D = g.find_child("Roda*", true, false)
-	if rd: rd.get_parent().remove_child(rd); r.roda = rd
-	return r
+static var _mats := {}
+## Troca os materiais do modelo pelo shader automotivo (uma vez por modelo; cor e luzes sao por carro)
+static func _materiais(n: String, mesh: Mesh, J: Dictionary, tipo: int) -> void:
+	for s in mesh.get_surface_count():
+		var o = mesh.surface_get_material(s)
+		if not o is StandardMaterial3D: continue
+		var k := "%s/%s/%d" % [n, o.resource_name, tipo]
+		if not _mats.has(k):
+			var nm: String = o.resource_name; var m: Material
+			if nm.begins_with("Vidro") and o.albedo_color.a < .9:
+				var g := StandardMaterial3D.new(); g.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA; g.albedo_color = Color(.02, .025, .03, .62); g.roughness = .03; g.metallic_specular = .7; m = g
+			else:
+				var q := ShaderMaterial.new(); q.shader = preload("res://shaders/carro.gdshader"); m = q; var pint := nm.begins_with("Pintura")
+				q.set_shader_parameter("base", o.albedo_color); q.set_shader_parameter("rug", o.roughness); q.set_shader_parameter("met", o.metallic); q.set_shader_parameter("vidro", nm.begins_with("Vidro"))
+				if o.albedo_texture: q.set_shader_parameter("t_cor", o.albedo_texture); q.set_shader_parameter("tem_cor", true)
+				if o.normal_enabled and o.normal_texture: q.set_shader_parameter("t_nor", o.normal_texture); q.set_shader_parameter("tem_nor", true)
+				if o.roughness_texture: q.set_shader_parameter("t_mr", o.roughness_texture); q.set_shader_parameter("tem_mr", true)
+				q.set_shader_parameter("toda", pint and not o.albedo_texture); q.set_shader_parameter("mascara", pint and o.albedo_texture != null); q.set_shader_parameter("meio", J.L * .5); q.set_shader_parameter("sujo", .2 if tipo == 0 else 0.0)
+				if tipo == 0: q.set_shader_parameter("farol", Vector4(J.farol[0], J.farol[1], J.farol[2], J.farol[3])); q.set_shader_parameter("lant", Vector4(J.lant[0], J.lant[1], J.lant[2], J.lant[3]))
+			if m is ShaderMaterial and tipo == 1: m.set_shader_parameter("raio_roda", J.wr)
+			if m is ShaderMaterial and n == "uno" and tipo == 0: m.set_shader_parameter("lente", true); m.set_shader_parameter("escuro", .42)
+			if m is ShaderMaterial and tipo == 0 and J.has("placa"): m.set_shader_parameter("t_placa", load("res://textures/placa.png")); m.set_shader_parameter("placa", Vector2(J.placa[0], J.placa[1]))
+			_mats[k] = m
+		mesh.surface_set_material(s, _mats[k])
+static func visual(n: String, c: Color, detalhe := true) -> Dictionary:
+	var g: Node3D = load("res://models/%s.glb" % n).instantiate(); var J := medidas(n); var r := {no = g, corpo = [], J = J}
+	for mi: MeshInstance3D in g.find_children("*", "MeshInstance3D", true, false):
+		var nm := String(mi.name); _materiais(n, mi.mesh, J, 1 if nm.begins_with("Roda") else 2 if nm.begins_with("Interior") else 0); mi.lod_bias = 1.0 if detalhe else .45
+		if nm.begins_with("Carroceria"): r.corpo.append(mi)
+		elif nm.begins_with("Interior"): mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF; mi.visibility_range_end = 22.0
+		elif nm.begins_with("Escada"): r.escada = mi; mi.visible = false
+		elif nm.begins_with("Roda"): r.roda = mi
+	if r.has("roda"): var rd: Node3D = r.roda; rd.get_parent().remove_child(rd); rd.owner = null
+	pintar(r, c); acender(r, 0.0, .1); return r
+static func pintar(v: Dictionary, c: Color) -> void:
+	var l := c.get_luminance()
+	for m: MeshInstance3D in v.corpo: m.set_instance_shader_parameter("pintura", Color(c.r, c.g, c.b, 0.0 if l > .55 else .8))
+static func acender(v: Dictionary, f: float, t: float) -> void:
+	for m: MeshInstance3D in v.corpo: m.set_instance_shader_parameter("luzes", Vector2(f, t))
+## As quatro rodas no lugar; a do lado direito e a mesma, virada
+static func por_rodas(v: Dictionary, pai: Node3D) -> Array:
+	var a := []; var J: Dictionary = v.J
+	for i in 4:
+		var no := Node3D.new(); var gira := Node3D.new(); var rd: Node3D = v.roda.duplicate(); rd.transform = Transform3D(Basis(Vector3.UP, 0.0 if i % 2 == 0 else PI), Vector3.ZERO); gira.add_child(rd); no.add_child(gira); pai.add_child(no); no.position = Vector3(J.bitola * .5 * (-1 if i % 2 == 0 else 1), J.wr, -J.eixos[0 if i < 2 else 1]); a.append([no, no.position, 0.0, false, gira])
+	v.roda.free(); return a
+func por_escada(sim: bool) -> void:
+	escada = sim and id == "uno"; F = FICHAS[id].duplicate()
+	F.puxao = 9.2; F.rolagem = .22
+	if escada: F.merge(ESCADA, true)
+	if vis.has("escada"): vis.escada.visible = escada
 
 func montar(n: String, c: Color) -> void:
 	for x in get_children(): remove_child(x); x.queue_free()
-	rodas.clear(); poeira.clear(); farois.clear(); sons.clear(); id = n; cor = c; F = FICHAS[n]; J = JSON.parse_string(FileAccess.get_file_as_string("res://models/carros.json"))[n]; mass = F.massa
+	poeira.clear(); farois.clear(); sons.clear(); id = n; cor = c; F = FICHAS[n]; J = medidas(n); mass = F.massa
 	center_of_mass_mode = CENTER_OF_MASS_MODE_CUSTOM; center_of_mass = Vector3(0, .34, 0); inertia = Vector3(F.massa * 1.55, F.massa * 1.75, F.massa * .42)
-	var v := visual(n, c); add_child(v.no); mat_luz = v.farol; mat_freio = v.lanterna; mat_pintura = v.pintura
+	vis = visual(n, c); add_child(vis.no); rodas = por_rodas(vis, self); por_escada(escada)
 	var cs := CollisionShape3D.new(); var b := BoxShape3D.new(); b.size = Vector3(J.W, .62, J.L); cs.shape = b; cs.position = Vector3(0, .68, 0); add_child(cs)
-	var ct := CollisionShape3D.new(); var b2 := BoxShape3D.new(); b2.size = Vector3(J.W * .75, .4, J.L * .4); ct.shape = b2; ct.position = Vector3(0, 1.12, .15); add_child(ct)
-	for i in 4:
-		var no := Node3D.new(); var rd: Node3D = v.roda.duplicate(); no.add_child(rd); add_child(no); rodas.append([no, Vector3(J.bitola * .5 * (-1 if i % 2 == 0 else 1), J.wr, -J.eixos[0 if i < 2 else 1]), 0.0, false, rd])
-		no.position = rodas[i][1]
-	v.roda.free()
+	var ct := CollisionShape3D.new(); var b2 := BoxShape3D.new(); b2.size = Vector3(J.W * .75, J.A - .95, J.L * .4); ct.shape = b2; ct.position = Vector3(0, .95 + (J.A - .95) * .5, .15); add_child(ct)
 	for i in 2:
 		var p := GPUParticles3D.new(); p.amount = 36; p.lifetime = 1.5; p.local_coords = false; p.emitting = false; p.fixed_fps = 0; p.visibility_aabb = AABB(Vector3(-30, -5, -30), Vector3(60, 20, 60)); var pm := ParticleProcessMaterial.new(); pm.direction = Vector3(0, .5, 1); pm.spread = 28; pm.initial_velocity_min = .6; pm.initial_velocity_max = 2.4; pm.gravity = Vector3(0, .35, 0); pm.scale_min = .7; pm.scale_max = 1.5
 		var cv := Curve.new(); cv.add_point(Vector2(0, .25)); cv.add_point(Vector2(1, 1)); var ctx := CurveTexture.new(); ctx.curve = cv; pm.scale_curve = ctx; var gr := Gradient.new(); gr.set_color(0, Color(1, 1, 1, .5)); gr.set_color(1, Color(1, 1, 1, 0)); var gt := GradientTexture1D.new(); gt.gradient = gr; pm.color_ramp = gt; p.process_material = pm
@@ -96,7 +137,7 @@ func _physics_process(dt: float) -> void:
 	elif marcha > 1 and absf(vf) * kr * rel[marcha - 2] < 4700: marcha -= 1
 	_pt -= dt; rpm = lerpf(rpm, clampf(rr, 900 + acel * 2600 * clampf(1 - kmh / 25, 0, 1), 7000), 1 - exp(-dt * 12))
 	var nit := nitro and tanque > 0 and acel > .1 and kmh > 15; tanque = clampf(tanque - dt * .19, 0, 1) if nit else minf(tanque + dt * (.035 + .05 * clampf(derrap, 0, 1)), 1)
-	var pot: float = F.cv * 735.5 * 1.25 * (1.0 if _pt < 0 else .25) * lerpf(.72, 1.0, clampf(sin((rpm - 900) / 6100 * PI * .62 + .25), 0, 1)); var fm := minf(pot / maxf(absf(vf), 5.0), F.massa * 9.2)
+	var pot: float = F.cv * 735.5 * 1.25 * (1.0 if _pt < 0 else .25) * lerpf(.72, 1.0, clampf(sin((rpm - 900) / 6100 * PI * .62 + .25), 0, 1)); var fm := minf(pot / maxf(absf(vf), 5.0), F.massa * F.puxao)
 	if vf > vm: fm *= clampf(1 - (vf - vm) / 3, 0, 1)
 	if nit: fm += F.massa * 3.4 * clampf(1 - (vf - vm * 1.16) / 6, 0, 1)
 	var re := freio > .05 and vf < 1.0 and acel < .05
@@ -121,13 +162,16 @@ func _physics_process(dt: float) -> void:
 		flon -= vlong * F.massa * RESIST[piso.tipo] * .25
 		var lim := mu * peso * (maxf(gl, 1.55) if fre else 1.0 if mao else gl); var tot := Vector2(flat_, flon); var ex := tot.length() / maxf(lim, 1); if absf(vl) > 1.5: desl = maxf(desl, clampf((absf(vl) - 1.5) / 5, 0, 1))
 		if ex > 1: flat_ = clampf(flat_, -lim, lim) * (.94 if ex > 1.6 else 1.0); flon = clampf(flon, -sqrt(maxf(lim * lim - flat_ * flat_ * .75, 0)), sqrt(maxf(lim * lim - flat_ * flat_ * .75, 0)))
-		apply_force(ld * flat_ + fr * flon, ba + B.y * .22)
+		apply_force(ld * flat_ + fr * flon, ba + B.y * F.rolagem)
 		r[0].position.y = clampf(.42 + r[1].y - (comp - x) + J.wr, J.wr - .15, J.wr + .16) ; r[0].rotation.y = esterco if i < 2 else 0.0; r[4].rotate_x(-(0.0 if mao and i >= 2 else vlong) / J.wr * dt)
 	no_chao = total; derrap = lerpf(derrap, desl, .2)
-	apply_central_force(-vel * vel.length() * .42 - B.y * vf * vf * .35)
+	apply_central_force(-vel * vel.length() * .42 - B.y * minf(vf * vf * .35, F.massa * 5.5))
 	if total >= 2: # controle de estabilidade: segura a guinada, solta com freio de mao
 		var alvo_g: float = vf * tan(esterco) / (J.eixos[0] - J.eixos[1]); var lm: float = ade * g * gl / maxf(absf(vf), 4); alvo_g = clampf(alvo_g, -lm, lm); apply_torque(B.y * (alvo_g - angular_velocity.dot(B.y)) * F.massa * (1.2 if mao else 5.5))
 	elif total == 0: apply_torque(-angular_velocity * F.massa * .5 + B.y.cross(Vector3.UP) * F.massa * 2.0)
+	# a carroceria balanca: empina ao acelerar, mergulha ao frear, deita na curva
+	var al := (vel - _vant) / dt; _vant = vel; _bal = _bal.lerp(Vector2(clampf(al.dot(frente) * .0045, -.05, .04), clampf(al.dot(B.x) * .0045, -.05, .05)), .12)
+	if vis.has("no"): vis.no.rotation = Vector3(_bal.x, 0, _bal.y)
 	capotado = capotado + dt if B.y.y < .35 and vel.length() < 4 else 0.0
 	_efeitos(nit, dt)
 
@@ -140,8 +184,8 @@ func _efeitos(nit: bool, _dt: float) -> void:
 	S.motor_baixo.volume_db = vo - f * 9; S.motor_alto.volume_db = vo - 13 + f * 12
 	var ch := no_chao > 0
 	for e: Array in [["asfalto", piso.tipo == 0, -16.0], ["calcamento", piso.tipo == 1, -7.0], ["terra", terra, -9.0]]: S[e[0]].volume_db = lerpf(S[e[0]].volume_db, e[2] + linear_to_db(maxf(v, .001)) if e[1] and ch else -60.0, .15); S[e[0]].pitch_scale = .7 + v * .6
-	S.pneu.volume_db = lerpf(S.pneu.volume_db, -10 + linear_to_db(maxf(derrap, .001)) if ch and not terra else -60.0, .3); S.vento.volume_db = -34 + clampf(kmh / 200, 0, 1) * 24; S.nitro.volume_db = lerpf(S.nitro.volume_db, -10.0 if nit else -70.0, .25)
-	mat_freio.emission_energy_multiplier = 3.0 if freio > .05 or mao else .25 + farois[0].light_energy * .12
+	S.pneu.volume_db = lerpf(S.pneu.volume_db, -10 + linear_to_db(maxf(derrap, .001)) if ch and not terra else -60.0, .3); S.vento.volume_db = -34 + clampf(kmh / 170, 0, 1) * 27 + clampf((kmh - 200) / 480, 0, 1) * 7; S.vento.pitch_scale = .8 + clampf(kmh / 680, 0, 1) * .9; S.nitro.volume_db = lerpf(S.nitro.volume_db, -10.0 if nit else -70.0, .25)
+	acender(vis, _lz * 5.0, 6.0 if freio > .05 or mao else .15 + _lz * 1.6)
 func luzes(n: float) -> void:
 	for s in farois: s.light_energy = n * 9.0; s.visible = n > .05
-	mat_luz.emission_energy_multiplier = .1 + n * 4
+	_lz = n; acender(vis, n * 5.0, .15 + n * 1.6)

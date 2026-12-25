@@ -12,10 +12,10 @@ uniform sampler2D telha_n : hint_normal, repeat_enable, filter_linear_mipmap;
 uniform sampler2D fach : source_color, repeat_disable, filter_linear_mipmap_anisotropic;
 uniform sampler2D fach_n : repeat_disable, filter_linear_mipmap;
 uniform int tipo=0;
-varying vec3 q; varying flat vec3 dim; varying flat float sem; varying flat vec3 no; varying flat float parte;
+varying vec3 q; varying flat vec3 dim; varying flat float sem; varying flat vec3 no; varying flat float parte; varying flat vec4 tl;
 void vertex(){
 	dim=INSTANCE_CUSTOM.xyz; sem=INSTANCE_CUSTOM.w; VERTEX=vec3(VERTEX.x*dim.x,VERTEX.y*dim.z,VERTEX.z*dim.y)+CUSTOM0.xyz+vec3(0,CUSTOM0.w*dim.y,0);
-	q=VERTEX; no=NORMAL; parte=UV2.x;
+	q=VERTEX; no=NORMAL; tl=COLOR; parte=UV2.x;
 	vec3 t=abs(no.x)>.7?vec3(0,0,-sign(no.x)):vec3(no.z<-.5?-1.:1.,0,0); TANGENT=t; BINORMAL=cross(no,t);
 }
 float h1(float x){ return fract(sin(x*91.17)*4375.85); }
@@ -24,13 +24,15 @@ vec3 cor(float s){ float k=floor(h1(s)*12.); vec3 c=vec3(.80,.76,.66);
 void fragment(){
 	vec3 c,em=vec3(0.); float r=.92,met=0.,esp=.25; int pt=int(parte+.5); vec3 nm=vec3(.5,.5,1.); float s0=sem*7.31;
 	float u=abs(no.x)>.7?q.z:q.x; vec2 uv=vec2(u,q.y);
-	if(pt==1){ vec2 t=vec2(q.x,q.z*1.12); vec3 a=texture(telha,t/2.6).rgb; float l=dot(a,vec3(.4,.4,.2)); float idade=h1(sem*3.1); c=mix(vec3(.80,.36,.18),vec3(.52,.27,.17),idade)*l*2.0; c*=mix(.62,1.12,fbm(t*.55+s0)); c=mix(c,vec3(.10,.09,.075)*(.6+l),smoothstep(.55,.75,fbm(t*vec2(.9,.35)+s0+7.))*(.25+.5*idade)); nm=texture(telha_n,t/2.6).rgb; }
-	else if(pt==5){ float o=sin(q.x*22.); c=vec3(.54,.55,.56)*(.82+.18*o)*mix(.7,1.05,fbm(q.xz*.3+s0)); c=mix(c,vec3(.34,.17,.08),smoothstep(.6,.78,fbm(q.xz*.5+s0+3.))*.7); nm.x=.5+.25*cos(q.x*22.); r=.5; met=.3; }
+	if(pt==1){ vec2 t=vec2(q.x,q.z*1.12); vec3 a=texture(telha,t/2.6).rgb; float l=dot(a,vec3(.4,.4,.2)); float idade=h1(sem*3.1); bool cer=tl.r>tl.g*1.32; if(cer) c=tl.rgb*l*3.1; else { float o=sin(q.x*35.); c=tl.rgb*(.86+.14*o); } c*=mix(.62,1.12,fbm(t*.55+s0)); c=mix(c,vec3(.10,.09,.075)*(.6+l),smoothstep(.55,.75,fbm(t*vec2(.9,.35)+s0+7.))*(.12+.3*idade)); nm=cer?texture(telha_n,t/2.6).rgb:vec3(.5+.2*cos(q.x*35.),.5,1.); }
+	else if(pt==5){ float o=sin(q.x*22.); c=tl.rgb*(.86+.14*o)*mix(.7,1.05,fbm(q.xz*.3+s0)); c=mix(c,vec3(.34,.17,.08),smoothstep(.6,.78,fbm(q.xz*.5+s0+3.))*.7); nm.x=.5+.25*cos(q.x*22.); r=.5; met=.3; }
 	else if(pt==6){ c=texture(tijolo,uv/2.).rgb*vec3(.55,.5,.5)+.1; c=mix(cor(sem+3.),vec3(.8),.4)*mix(.8,1.,vn(uv*3.)); }
 	else if(pt==4){ float k=floor(h1(sem+4.)*7.); c=k<1.?vec3(.62,.04,.03):k<2.?vec3(.03,.13,.45):k<3.?vec3(.78,.50,.02):k<4.?vec3(.02,.33,.11):k<5.?vec3(.72,.72,.70):k<6.?vec3(.60,.17,.02):vec3(.30,.03,.24); float y=(q.y-2.95)/.95, x=q.x/(dim.x*.92);
 		vec3 tx=k>3.5&&k<4.5?vec3(.55,.03,.03):vec3(.93); vec2 b=abs(vec2(x*2.,y*2.-1.)); if(b.x<1.&&max((b.x-1.)*dim.x*.46+.08,(b.y-1.)*.48+.05)>0.) c=mix(c,tx,.8);
 		float cw=.34, i=floor(q.x/cw+80.); vec2 g=vec2(fract(q.x/cw+80.),(y-.30)/.42); if(abs(x)<.36&&g.y>0.&&g.y<1.&&h1(i+s0)>.14){ float h=h1(i*1.7+s0); float t=step(.16,g.x)*step(g.x,.36); t=max(t,step(.16,g.x)*step(g.x,.84)*(step(.8,g.y)*step(.3,h)+step(g.y,.2)*step(h,.7)+step(abs(g.y-.5),.1)*step(.2,h))); t=max(t,step(.66,g.x)*step(g.x,.84)*step(.45,h)); c=mix(c,tx,min(t,1.)); }
 		c*=mix(.8,1.,vn(uv*4.)); em=c*noite*1.5*step(.3,h1(sem+8.)); r=.45; }
+	else if(no.y>.7&&pt!=2){ // laje ou telhado baixo atras da platibanda: cor real vista do satelite
+		vec3 a=texture(telha,q.xz/2.6).rgb; float l=dot(a,vec3(.4,.4,.2)); c=tl.rgb*(tl.r>tl.g*1.32?l*3.1:mix(.78,1.12,fbm(q.xz*.6+s0))); }
 	else {
 		vec3 base=tipo==5?mix(cor(sem),vec3(.78,.76,.72),.55):tipo==4?mix(vec3(.66,.65,.62),cor(sem),.3):cor(sem); if(pt==2) base=mix(base,vec3(.90,.88,.84),.75); if(tipo==2) base=mix(base,vec3(.88,.86,.80),.55);
 		vec3 rb=texture(reboco,uv/3.+h1(sem)).rgb; c=base*(.45+rb.g*.85); nm=texture(reboco_n,uv/3.+h1(sem)).rgb; float velho=h1(sem+21.);
@@ -38,14 +40,14 @@ void fragment(){
 		if(pt==0&&tipo<4){ // barra pintada + reboco descascado
 			float bh=.72+.25*h1(sem+5.); if(tipo!=3||q.y<bh){ float b=smoothstep(.012,-.012,q.y-bh)*step(.25,h1(sem+6.)); c=mix(c,(h1(sem+7.)>.5?base*.45:mix(base,vec3(.30,.16,.12),.75))*(.5+rb.g*.7),b); }
 			float ds=texture(descasca,uv/4.5+h1(sem+2.)).g; float dm=smoothstep(.34,.22,ds)*smoothstep(.45,.75,velho)*smoothstep(3.,.2,q.y+vn(uv*2.)); c=mix(c,vec3(.44,.40,.35)*(.6+rb.g*.6),dm); }
-		bool lado=abs(no.z)<.5||no.z<-.5; bool cru=lado&&tipo<4&&pt==0&&h1(sem+no.x*2.+no.z*5.)>.60; // oitao no tijolo
-		if(cru){ vec3 tj=texture(tijolo,uv/1.5).rgb; float tl=dot(tj,vec3(.33)); c=mix(vec3(tl),tj,.35)*vec3(2.35,1.45,1.05)*mix(.8,1.1,fbm(uv*.6+s0)); if(h1(sem+30.)>.45) c=mix(vec3(.60,.57,.52),base,.35)*(.45+rb.g*.8)*mix(.8,1.05,tl*2.); nm=texture(tijolo_n,uv/1.5).rgb; }
+		bool fundo=tl.a<.5; bool lado=abs(no.z)<.5||no.z<-.5||fundo; bool cru=lado&&tipo<4&&pt==0&&h1(sem+no.x*2.+no.z*5.)>.60; // oitao no tijolo
+		if(cru){ vec3 tj=texture(tijolo,uv/1.5).rgb; float cz=dot(tj,vec3(.33)); c=mix(vec3(cz),tj,.35)*vec3(2.35,1.45,1.05)*mix(.8,1.1,fbm(uv*.6+s0)); if(h1(sem+30.)>.45) c=mix(vec3(.60,.57,.52),base,.35)*(.45+rb.g*.8)*mix(.8,1.05,cz*2.); nm=texture(tijolo_n,uv/1.5).rgb; }
 		// sujeira: escorrido do topo, poeira vermelha na base, sombra do beiral
 		float tp=dim.z-q.y; float es=smoothstep(.50,.80,vn(vec2(u*2.1+s0,q.y*.16)))*smoothstep(min(3.5,dim.z*.8),0.,tp); c*=1.-.45*es*(.4+.6*velho);
 		c=mix(c,vec3(.40,.24,.14)*(.5+rb.g*.6),smoothstep(.75,.0,q.y-vn(vec2(u*1.7,s0))*.45)*.55); c*=mix(.55,1.,smoothstep(0.,.35,q.y)); if(tipo==1||tipo==2) c*=mix(.50,1.,smoothstep(.0,.75,tp+.15));
 		// aberturas
 		if(pt==0&&!cru){
-			bool fr=no.z>.5; float W=abs(no.z)>.5?dim.x:dim.y, x=(fr?q.x:(no.z<-.5?-q.x:(no.x>0.?-q.z:q.z)))+W*.5; vec2 dx=dFdx(vec2(x,-q.y)),dy=dFdy(vec2(x,-q.y)); float fh=tipo==5?3.:3.05, fl=floor(q.y/fh), v=q.y-fl*fh, nf=max(1.,floor((dim.z+.35)/fh)); vec2 cel=vec2(-1.); float cx=0.,by=0.,cw=2.4,ac=0.;
+			bool fr=no.z>.5&&!fundo; float W=abs(no.z)>.5?dim.x:dim.y, x=(fr?q.x:(no.z<-.5?-q.x:(no.x>0.?-q.z:q.z)))+W*.5; vec2 dx=dFdx(vec2(x,-q.y)),dy=dFdy(vec2(x,-q.y)); float fh=tipo==5?3.:3.05, fl=floor(q.y/fh), v=q.y-fl*fh, nf=max(1.,floor((dim.z+.35)/fh)); vec2 cel=vec2(-1.); float cx=0.,by=0.,cw=2.4,ac=0.;
 			if(fl<nf&&q.y>0.){
 				if(tipo==5){ float n=max(1.,floor(W/3.3)); cw=W/n; float i=floor(x/cw); cx=x-(i+.5)*cw; float a=h1(i*3.+sem); cel=fr&&mod(i+floor(h1(sem)*2.),2.)<.5?vec2(4.,0.):(h1(i+fl*5.+sem)>.45?vec2(5.,0.):vec2(7.,2.)); by=cel.y>1.?.95:(cel.x>4.5?.45:.12); if(fl<.5&&fr){ cel=vec2(3.,2.); by=0.; } ac=h1(i*7.+fl*13.+sem*9.+no.x*3.+no.z); }
 				else if(tipo==4){ if(fr){ float n=max(1.,floor(W/6.5)); cw=W/n; float i=floor(x/cw); cx=(x-(i+.5)*cw)/1.75; v/=1.75; dx/=1.75; dy/=1.75; if(q.y<4.2&&dim.z>4.3){ v=q.y/1.75; cel=vec2(6.,2.); } } }

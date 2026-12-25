@@ -6,7 +6,10 @@ import pickle,sys,os,math,json,zlib,struct,heapq,collections,time
 import numpy as np, shapely, duckdb
 from scipy import ndimage as ndi
 from scipy.spatial import cKDTree
-D=sys.argv[1]; OUT=os.path.join(os.path.dirname(os.path.abspath(__file__)),'../game/data')
+sys.path.insert(0,os.path.dirname(os.path.abspath(__file__)))
+import casas, satelite, io
+from PIL import Image
+D=sys.argv[1]; SAT=satelite.Satelite(D); OUT=os.path.join(os.path.dirname(os.path.abspath(__file__)),'../game/data')
 T0=time.time()
 def log(*a): print(f'[{time.time()-T0:5.1f}s]',*a,flush=True)
 rng=np.random.default_rng(116)
@@ -88,15 +91,9 @@ log('agua',len(water),'mar',len(OCEAN),'pedra',len(rock))
 
 # ---------------------------------------------------------------- recorte das ruas
 keep=np.unique(shapely.STRtree(R['g']).query(shapely.union_all(allbox),predicate='intersects')); log('ruas na area',len(keep))
-CF=f'{D}/cache_construcoes.pkl'
-if os.path.exists(CF): bx,bz,Bg,B=pickle.load(open(CF,'rb'))
-else:
-    B=q(f"select geometry,height h,num_floors nf from '{D}/bld.parquet'"); Bg=np.array(B['g']); Bc=shapely.centroid(Bg); bx,bz=shapely.get_x(Bc),shapely.get_y(Bc)
-    ci=np.floor(bx/CS).astype(int); cj=np.floor(bz/CS).astype(int)
-    m=np.array([(a,b) in cset for a,b in zip(ci,cj)])&(shapely.contains_xy(QX,bx,bz)|shapely.contains_xy(FOR,bx,bz)|(shapely.distance(Bc,rl)<1500)); k=np.nonzero(m)[0]
-    o=np.concatenate([k,np.nonzero(~m)[0]]); bx,bz=bx[o],bz[o]; Bg=Bg[k]; B={'h':[B['h'][i] for i in k],'nf':[B['nf'][i] for i in k]}   # os da area vem primeiro
-    pickle.dump((bx,bz,Bg,B),open(CF,'wb'))
-idx=np.arange(len(Bg)); log('construcoes na area',len(idx))
+_cod=set(i*10000+j for i,j in chunks)
+CZ=casas.carregar(D,LON0,LAT0,KX,KY,lambda c:np.isin(np.floor(c[:,0]/CS)*10000+np.floor(c[:,1]/CS),list(_cod)))
+Bg=CZ['G']; Bc=shapely.get_coordinates(shapely.centroid(Bg)); bx,bz=Bc.T; log('construcoes reais',len(Bg),'retangulos',len(CZ['R']))
 bt=cKDTree(np.column_stack([bx,bz]))
 def density(x,z): return bt.query_ball_point(np.column_stack([x,z]),140,return_length=True,workers=-1)
 # ruido espacial para bairros com calcamento
@@ -118,6 +115,22 @@ def sepw(i):   # espaco livre ate a pista paralela mais proxima
             q=np.array(pg[k].interpolate(pg[k].project(p)).coords[0])-np.array(p.coords[0]); L=np.linalg.norm(q)
             if 4<L<16 and abs(q@d)<L*.35: b=min(b,L-.8)
     return b
+# espaco livre real entre o eixo da rua e as fachadas (so a parte mais apertada de cada rua)
+_kg=np.array([R['g'][i] for i in keep]); _a,_b=shapely.STRtree(Bg).query(_kg,predicate='dwithin',distance=13.); _d=shapely.distance(_kg[_a],Bg[_b]); vao=np.full(len(keep),np.nan)
+_o=np.lexsort([_d,_a]); _a,_d=_a[_o],_d[_o]; _u,_i,_n=np.unique(_a,return_index=True,return_counts=True)
+for u_,i__,n__ in zip(_u,_i,_n):
+    x_=_d[i__:i__+n__]; x_=x_[x_>1.]
+    if len(x_)>=3: vao[u_]=np.percentile(x_,12)
+log('vao medido em',int((~np.isnan(vao)).sum()),'ruas, mediana',float(np.nanmedian(vao)))
+# terra ou pavimento pela cor: vizinhos mais parecidos entre as ruas que o mapa informa
+_f=np.linspace(.1,.9,13); _P=np.stack([shapely.get_coordinates(shapely.line_interpolate_point(_kg,f,normalized=True)) for f in _f],1); _c=SAT.cor(_P[...,0],_P[...,1]).reshape(len(_kg),13,5)
+with np.errstate(all='ignore'):
+    _m=np.nanmedian(_c,1); _s=np.nanstd(_c[:,:,4],1); _r=(_m[:,:3]-satelite.NEVOA).clip(5); X_=np.column_stack([np.log(_r[:,0]/_r[:,1]),np.log(_r[:,1]/_r[:,2]),satelite.ndvi(_m)*2,np.log(_m[:,4].clip(5)),_s/60]); ok_=np.isfinite(X_).all(1); X_=np.where(np.isfinite(X_),X_,0); X_=(X_-X_[ok_].mean(0))/X_[ok_].std(0)
+_t=np.array([(R['sf'][i][0]['value'] if R['sf'][i] else '') or '' for i in keep]); _cl=np.array([R['cls'][i] for i in keep]); tr_=ok_&np.isin(_t,['paved','paving_stones','unpaved','gravel','dirt'])&~np.isin(_cl,['trunk','motorway','primary']); ehT=np.isin(_t,['unpaved','gravel','dirt'])
+pterra=np.full(len(keep),np.nan)
+for reg in(True,False):
+    q_=tr_&(isF==reg); _,v_=cKDTree(X_[q_]).query(X_[ok_&(isF==reg)],k=25); pterra[ok_&(isF==reg)]=ehT[q_][v_].mean(1)
+log('piso pelo satelite: provavel terra',int((pterra>.55).sum()),'de',int(ok_.sum()))
 rec={}
 for k,i in enumerate(keep):
     s=R['sf'][i][0]['value'] if R['sf'][i] else None; cl=R['cls'][i]; dn=dens[k]
@@ -127,7 +140,8 @@ for k,i in enumerate(keep):
     elif s in('unpaved','gravel','dirt'): t=TER
     elif s=='paved' or big: t=ASF
     elif cl=='track' : t=TER
-    elif dn<14: t=TER
+    elif pterra[k]>.55+.3*min(dn/90,1): t=TER
+    elif dn<14: t=ASF if pterra[k]<.3 and cl in('tertiary','secondary') else TER
     elif cl in('tertiary',): t=ASF if (isF[k] or dn>90) else CAL
     elif isF[k]: t=CAL if nn[k]>.15 else ASF
     else: t=CAL if dn>30 or nn[k]>0 else TER
@@ -135,6 +149,8 @@ for k,i in enumerate(keep):
     if t==TER: w=min(w,6.2)
     if oneway[i] and cl in('trunk','primary','motorway'): w=min(w,9.)
     urban=dn>=30
+    if cl not in('motorway','trunk','track') and i not in isroute and vao[k]==vao[k]:   # calcada de ~1 m de cada lado
+        lim=2*(vao[k]-(1.7 if big else 1.)); w=min(w,max(lim,6. if big else 3.6 if cl=='service' else 4.2)) if lim<w else (min(lim-2.5,w+3.5) if big and not oneway[i] and lim-2.5>w else w)
     lk=any('is_bridge' in f['values'] for f in (R['fl'][i] or [])); alca=any('is_link' in f['values'] for f in (R['fl'][i] or [])); pf=1 if oneway[i] else 0
     # secao transversal: BR-116 dupla (2x3,6 m + acostamento), BR-116 simples (2x3,6 + 2x2,4), BR-122 estreita sem acostamento
     if alca: w=5.6
@@ -178,7 +194,7 @@ for i,g,a,b,nv in pont:
             nb=nivel(o,c_)
             if nb<nv:
                 mx=max(mx,nv)
-                if nb==0: [ancora.add(tuple(v)) for v in coords[o] if math.dist(v,c_.coords[0])<160]
+                if nb==0: [ancora.add(tuple(v)) for v in coords[o] if math.dist(v,c_.coords[0])<80]
     if len(rt_.query(g,predicate='intersects')): mx=max(mx,nv)
     if mx: alvo.append((i,a,b,6.1*mx))
     elif g.length>14: rio.append((i,g))
@@ -212,7 +228,7 @@ while hp:
     if d>chao[k] or d>90: continue
     for v,l in G_[k]:
         if d+l<chao.get(v,1e9): chao[v]=d+l; heapq.heappush(hp,(d+l,v))
-sobe={k:min(t,.15*chao.get(k,1e9)) for k,t in sobe.items()}; sobe={k:t for k,t in sobe.items() if t>.02}
+sobe={k:min(t,.12*chao.get(k,1e9)) for k,t in sobe.items()}; sobe={k:t for k,t in sobe.items() if t>.02}
 eleva={}   # via -> (s, altura extra, ponte?)
 for i in keep:
     pi_=pont_i.get(i,[])
@@ -310,42 +326,46 @@ for i,g in rio:
 H=h.reshape(-1,N+1,N+1)
 
 # ---------------------------------------------------------------- construcoes
-g=Bg[idx]; ob=shapely.oriented_envelope(g); ok=shapely.get_type_id(ob)==3; idx=idx[ok];ob=ob[ok]
-co=shapely.get_coordinates(ob).reshape(-1,5,2); e1=co[:,1]-co[:,0]; e2=co[:,2]-co[:,1]; l1=np.hypot(*e1.T); l2=np.hypot(*e2.T); cx=(co[:,0]+co[:,2])/2
-ok=(np.minimum(l1,l2)>2.2)&(l1*l2>14); idx,co,e1,e2,l1,l2,cx=[a[ok] for a in(idx,co,e1,e2,l1,l2,cx)]
-fill=shapely.area(Bg[idx])/(l1*l2)
-cp=shapely.points(cx); bi,ri=pt.query_nearest(cp,all_matches=False); near_=np.zeros(len(cp),int); near_[bi]=ri
-np_=shapely.get_coordinates(shapely.line_interpolate_point(pieces[near_],shapely.line_locate_point(pieces[near_],cp))); v=np_-cx
-u1=e1/l1[:,None];u2=e2/l2[:,None]
-sc=np.stack([(v*u1).sum(1),(v*u2).sum(1)],1); useu1=np.abs(sc[:,0])>np.abs(sc[:,1])
-front=np.where(useu1[:,None],u1*np.sign(sc[:,:1]+1e-9),u2*np.sign(sc[:,1:]+1e-9)); dep=np.where(useu1,l1,l2); wid=np.where(useu1,l2,l1)
-# nada invade a pista: recua ou descarta
-obb=shapely.polygons(co); dist=shapely.distance(obb,pieces[near_]); pen_=phw[near_]+1.6-dist
-sh=np.clip(pen_,0,None); hard=sh>dep*.35; dep=dep-sh; cx=cx-front*(sh/2)[:,None]
-hits=np.zeros(len(cx),bool); nb,nr=pt.query(shapely.buffer(shapely.points(cx),0.01),predicate='dwithin',distance=9.)
-hits_d=shapely.distance(shapely.points(cx)[nb],pieces[nr])<phw[nr]+np.minimum(dep,wid)[nb]/2+.3; hits[nb[hits_d]]=1
-# conferencia final do retangulo inteiro contra TODAS as vias: encolhe e, se nao couber, descarta
+FT=casas.faltantes(D,Bg,pieces,phw,chunks); nG=len(Bg)   # completa o cadastro com o que o satelite confirma
+_h=np.interp(np.nan_to_num(SAT.altura(FT[:,0],FT[:,1])[0],nan=4.),[2,4,5.5,6.6,8,12.5,24,52],[2.8,3.,3.4,4.6,6.6,12.5,24,52]); _c,_s=np.cos(FT[:,2]),np.sin(FT[:,2]); _x=FT[:,0]*_c+FT[:,1]*_s; _z=-FT[:,0]*_s+FT[:,1]*_c
+CZ['R']=np.vstack([CZ['R'],np.column_stack([_x-FT[:,3]/2,_z-FT[:,4]/2,_x+FT[:,3]/2,_z+FT[:,4]/2,FT[:,3]*FT[:,4]])]); CZ['dono']=np.concatenate([CZ['dono'],nG+np.arange(len(FT))]); CZ['ang']=np.concatenate([CZ['ang'],FT[:,2]]); CZ['h']=np.concatenate([CZ['h'],_h]); Bc=np.vstack([Bc,FT[:,:2]]); Bg=np.concatenate([Bg,shapely.buffer(shapely.points(FT[:,:2]),FT[:,3]/2,quad_segs=2)])
+dn=CZ['dono']; RT=CZ['R']; an=CZ['ang'][dn]; ca,sa_=np.cos(an),np.sin(an); lx_=(RT[:,0]+RT[:,2])/2; lz_=(RT[:,1]+RT[:,3])/2; l1=RT[:,2]-RT[:,0]; l2=RT[:,3]-RT[:,1]; cx=np.column_stack([lx_*ca-lz_*sa_,lx_*sa_+lz_*ca])
+u1=np.column_stack([ca,sa_]);u2=np.column_stack([-sa_,ca]); ntr=np.array([p[0]!=7 for p in pr]); pv=np.flatnonzero(ntr)
+gc=shapely.points(Bc); bi,ri=shapely.STRtree(pieces[pv]).query_nearest(gc,all_matches=False); nb_=np.zeros(len(Bg),int); nb_[bi]=pv[ri]; near_=nb_[dn]
+v=shapely.get_coordinates(shapely.line_interpolate_point(pieces[nb_],shapely.line_locate_point(pieces[nb_],gc)))-Bc; v=v[dn]   # a casa inteira olha para a mesma rua
+sc=np.stack([(v*u1).sum(1),(v*u2).sum(1)],1); area_=shapely.area(Bg); useu1=np.abs(sc[:,0])>np.abs(sc[:,1])
+front=np.where(useu1[:,None],u1*np.sign(sc[:,:1]+1e-9),u2*np.sign(sc[:,1:]+1e-9)); dep=np.where(useu1,l1,l2).copy(); wid=np.where(useu1,l2,l1).copy()
 def ret(q):
-    a=u1[q]*np.where(useu1[q],dep[q],wid[q])[:,None]/2; b=u2[q]*np.where(useu1[q],wid[q],dep[q])[:,None]/2; c=cx[q]; return shapely.polygons(np.stack([c-a-b,c+a-b,c+a+b,c-a+b],1))
-sel=np.flatnonzero(~hard)
-for it in range(9):
-    r_=ret(sel); a_,b_=pt.query(r_,predicate='dwithin',distance=9.); m_=shapely.distance(r_[a_],pieces[b_])<phw[b_]+.35; sel=sel[np.unique(a_[m_])]
-    if it==0: log('construcoes sobre via',len(sel))
-    if it==8 or not len(sel): break
-    dep[sel]*=.86; wid[sel]*=.86
-hard[sel]=1; hard|=(dep<2.4)|(wid<2.4); log('descartadas',len(sel))
-damk=shapely.dwithin(obb,dl_,6)
-ok=~(hard|(hits&(sh>0))|damk)&(~shapely.dwithin(shapely.points(cx),CEDRO,4)); 
-hh=np.array([B['h'][i] or 0 for i in idx]); nf=np.array([B['nf'][i] or 0 for i in idx]); ar=dep*wid
-hh=np.where(hh>2.4,hh,np.where(nf>0,nf*3.,np.where(ar>600,7.,3.4+rng.random(len(ar))*1.0))); hh=np.where((hh<7.5)&(hh>5.2),6.6,hh); hh=np.clip(hh,2.9,95)
-bd=density(cx[:,0],cx[:,1]); rcls=np.array([pr[i][0] for i in near_]); rs=np.array([pr[i][1] for i in near_]); rr=rng.random(len(cx))
-ty=np.zeros(len(cx),int)                                # 0 casa de platibanda
-ty[(rr<.38)&(ar<260)&(hh<5)]=1                          # 1 casa de telhado de barro
-ty[(rs==TER)&(bd<30)&(ar<260)&(hh<5)]=2                 # 2 casa rural com alpendre
-ty[(rs==ASF)&(rcls<=3)&(bd>=30)&(rr>.35)&(hh<13)]=3     # 3 comercio
-ty[(ar>520)&(hh<13)]=4                                  # 4 galpao
-ty[hh>=13]=5                                            # 5 predio
-bl=np.column_stack([cx,np.arctan2(front[:,0],front[:,1]),wid,dep,hh,ty,rng.integers(0,256,len(cx))])[ok]; log('construcoes finais',len(bl),np.bincount(bl[:,6].astype(int)))
+    a=front[q]*dep[q][:,None]/2; n_=np.column_stack([-front[q][:,1],front[q][:,0]]); b=n_*wid[q][:,None]/2; c=cx[q]; return shapely.polygons(np.stack([c-a-b,c+a-b,c+a+b,c-a+b],1))
+# quem encosta na pista perde so a faixa que encosta (posicao e fundos continuam exatos)
+q0=ret(np.arange(len(cx))); dono_=dn; sel=np.arange(len(cx)); fora=np.zeros(len(cx),bool); ini=dep*wid
+for it in range(7):
+    r_=ret(sel); a_,b_=pt.query(r_,predicate='dwithin',distance=9.); m_=shapely.distance(r_[a_],pieces[b_])<phw[b_]+.3; a_,b_=a_[m_],b_[m_]; q_=sel[a_]; ses=np.unique(q_)
+    if it==0: log('blocos encostando na pista',len(ses))
+    if not len(ses): break
+    if it==6: fora[ses]=1; break
+    w_=shapely.get_coordinates(shapely.line_interpolate_point(pieces[b_],shapely.line_locate_point(pieces[b_],shapely.points(cx[q_]))))-cx[q_]; fa=(w_*front[q_]).sum(1); la=(w_*np.column_stack([-front[q_][:,1],front[q_][:,0]])).sum(1); u,k_=np.unique(q_,return_index=True); fa,la=fa[k_],la[k_]
+    pf_=np.abs(fa)/dep[u]>np.abs(la)/wid[u]; c1=np.where(pf_,.16*dep[u],0);c2=np.where(pf_,0,.16*wid[u]); dep[u]-=c1;wid[u]-=c2; cx[u]-=front[u]*(np.sign(fa)*c1/2)[:,None]+np.column_stack([-front[u][:,1],front[u][:,0]])*(np.sign(la)*c2/2)[:,None]; sel=ses
+log('blocos sobre o eixo da rua, retirados',int(fora.sum()))
+ok=~fora&(dep>1.6)&(wid>1.6)&(dep*wid>5.)&~shapely.dwithin(q0,dl_,6)&~shapely.dwithin(shapely.points(cx),CEDRO,4)
+# parte da frente: a que tem a fachada mais perto da rua; o resto e fundos (sem porta nem letreiro)
+df=shapely.distance(shapely.points(cx+front*(dep/2)[:,None]),pieces[near_])-phw[near_]; mn=np.full(len(Bg),1e9); np.minimum.at(mn,dn[ok],df[ok]); bd=density(cx[:,0],cx[:,1]); frente=(df<mn[dn]+1.2)&((df<13)|(bd<30))&(wid>2.6)
+hh=np.clip(CZ['h'][dn],2.6,95); hh=np.where(frente|(hh<5.5),hh,hh); ar=area_[dn]
+# telhado: cor media do satelite dentro do bloco
+am=np.stack([SAT.cor(*(cx+front*(dep*a)[:,None]+np.column_stack([-front[:,1],front[:,0]])*(wid*b)[:,None]).T) for a,b in((0,0),(.28,.28),(-.28,.28),(.28,-.28),(-.28,-.28))],1); am=np.where((dep*wid<30)[:,None,None],am[:,:1],am); am=np.nan_to_num(np.nanmedian(am,1),nan=200.); rf=satelite.refletancia(am); nd=satelite.ndvi(am)
+_l=rf.mean(1,keepdims=True); rf=np.clip(_l+(rf-_l)*1.9,.01,1.)*np.array([1.06,.98,.92])   # a cor vem de pontos de 8 m: recupera a saturacao diluida
+lum=rf@[.3,.5,.2]; verm=rf[:,0]/rf[:,1]; ruim=((nd>.33)&(lum<.12))|(lum<.05)   # copa de arvore ou sombra em cima: usa a cor tipica dos vizinhos
+bons=np.flatnonzero(~ruim&ok); _,vz=cKDTree(cx[bons]).query(cx[ruim],k=5); rf[ruim]=np.median(rf[bons[vz]],1); lum=rf@[.3,.5,.2]; verm=rf[:,0]/rf[:,1]
+barro=(verm>1.42)&(lum<.42); log('telhado de barro',float(barro[ok].mean()),'claro/metal',float((lum[ok]>.4).mean()),'sob copa/sombra',float(ruim[ok].mean()))
+rcls=np.array([pr[i][0] for i in near_]); rs=np.array([pr[i][1] for i in near_]); rr=rng.random(len(Bg))[dn]; bar_=np.zeros(len(Bg)); np.maximum.at(bar_,dn,barro*1.)
+ty=np.zeros(len(cx),int)                                          # 0 platibanda / laje
+ty[barro&(hh<7.5)&((dep<13)&(rr<.55)|~frente|(bd<30))]=1          # 1 telhado de barro aparente
+ty[(rs==TER)&(bd<30)&(ar<260)&(hh<5)&barro&frente]=2              # 2 casa rural com alpendre
+ty[(rs==ASF)&(rcls<=3)&(bd>=30)&(rr>.45)&(hh<13)&frente]=3        # 3 comercio
+ty[(ar>520)&(dep*wid>250)&(hh<13)]=4                              # 4 galpao
+ty[hh>=13]=5                                                      # 5 predio
+rgb=np.round(satelite.srgb(rf)*[31,63,31]).astype(int); c565=rgb[:,0]*2048+rgb[:,1]*32+rgb[:,2]
+seed=rng.integers(0,256,len(Bg))[dn]; bl=np.column_stack([cx,np.arctan2(front[:,0],front[:,1]),wid,dep,hh,ty+8*~frente,seed,c565])[ok]; log('blocos finais',len(bl),'casas',len(np.unique(dn[ok])),np.bincount(ty[ok]),'fachadas',int(frente[ok].sum()),'area mantida',float((dep*wid)[ok].sum()/ini.sum()))
 
 # ---------------------------------------------------------------- postos reais e posto da PRF
 KM0=1.42   # marco zero oficial e marcos quilometricos do mapa: km real = km do jogo - 1,42
@@ -403,10 +423,7 @@ for pi in order:
         kind=rng.choice([0,0,0,1,1,2]); 
         for _ in range(rng.integers(3,9)):
             r1,r2=rng.uniform(-.42,.42),rng.uniform(.1,.9); animals.append([*(o+t_*Lp*r1+n_*Dp*r2),rng.uniform(0,6.28),kind,rng.integers(0,256)])
-        if not len(btr.query_ball_point(cc,130)) and rng.random()<.7:   # casa do sitio
-            hc=o+t_*(Lp/2+12)+n_*8; hp=shapely.Point(hc).buffer(8)
-            if not len(pt.query(hp,predicate='intersects')) and not clash(hp) and hgt(*hc) is not None: newb.append([*hc,math.atan2(-n_[0],-n_[1]),rng.uniform(8,12),rng.uniform(7,9),3.4,2,rng.integers(0,256)])
-bl=np.vstack([bl,np.array(newb)]); log('cercados',len(pads),'animais',len(animals),'sitios',len(newb))
+log('cercados',len(pads),'animais',len(animals))
 
 # ---------------------------------------------------------------- vegetacao e postes
 tr=[]
@@ -424,6 +441,7 @@ def at(A,P,k):
 k=cid(P);P=P[k>=0];k=k[k>=0]
 u_,r_k,w_,m_,s_k=at(urb,P,k),at(rk,P,k),at(wat*1.,P,k),at(mud,P,k),at(sd,P,k)
 pr_=np.where(u_>.3,.13,1.)*(r_k<.35)*(w_==0)*(m_<.3)*np.where(s_k>0,.25,1)
+_q=np.nan_to_num(SAT.cor(P[:,0],P[:,1]),nan=250.); nv_=satelite.ndvi(_q); _pn=[np.percentile(_q[u_<=.3,4],p__) for p__ in(8,62)]; esc_=np.clip((_pn[1]-_q[:,4])/(_pn[1]-_pn[0]),0,1); vz_=u_>.3; md_=[np.percentile(nv_[vz_==c_],[45,92]) for c_ in(False,True)]; lo_=np.where(vz_,md_[1][0],md_[0][0]*.7); hi_=np.where(vz_,md_[1][1],md_[0][1]); pr_=pr_*np.where(vz_,3.4,2.3)*np.maximum(np.clip((nv_-lo_)/(hi_-lo_),.04,1),np.where(vz_,0,esc_*.85))
 gok=rng.random(len(P))<pr_; P=P[gok];k=k[gok];u_=u_[gok];s_k=s_k[gok]
 bad=np.zeros(len(P),bool); pp=shapely.points(P); a_,b_=pt.query(pp,predicate='dwithin',distance=7.5); bb=shapely.distance(pp[a_],pieces[b_])<phw[b_]+1.7; bad[a_[bb]]=1
 rad=np.hypot(bl[:,3],bl[:,4])/2; dd,ib=cKDTree(bl[:,:2]).query(P,k=4); bad|=(dd<rad[ib]*.85+1).any(1)
@@ -445,6 +463,64 @@ lamps=np.array(lamps); lp=shapely.points(lamps[:,:2]); a_,b_=pt.query(lp,predica
 
 # ---------------------------------------------------------------- grava
 _pp=shapely.STRtree([shapely.Point(o['x'],o['z']).buffer(17) for o in postos]); _k=np.ones(len(tr),bool); _k[_pp.query(shapely.points(tr[:,:2]),predicate='intersects')[0]]=0; tr=tr[_k]
+# perfil vertical suave: rampas e tabuleiros sem as lombadas do relevo de satelite
+perto_={k:0. for k in sobe if k in G_}; hp=[(0.,k) for k in perto_]
+while hp:
+    d,k=heapq.heappop(hp)
+    if d>perto_[k]: continue
+    for v,l in G_[k]:
+        if d+l<min(perto_.get(v,1e9),110) and v not in ancora: perto_[v]=d+l; heapq.heappush(hp,(d+l,v))
+viz_=set(perto_)|{v for k in perto_ for v,_ in G_[k]}; ha_={k:terra(*k) for k in viz_}
+for k in perto_: sobe.setdefault(k,0.)
+hs_={k:ha_[k]+sobe.get(k,0.) for k in ha_}; livres=[k for k in sobe if k in hs_]; hr_=dict(hs_); piso_=set()
+for i,a,b,t in alvo:
+    e=R['g'][i].length/max(denso[i][0][-1],.01); piso_|={k for s1,k in zip(*denso[i]) if a-4<=s1*e<=b+4}
+def incl(H): x=np.array([abs(H[u]-H[v])/l for u in livres for v,l in G_[u] if v in H and l>6]); return np.percentile(x,[50,90,99,100]).round(3)
+log('inclinacao antes',incl(hs_))
+def suaviza(n_it,presos=()):
+    for it_ in range(n_it):
+        novo={}
+        for k in livres:
+            if k in presos: continue
+            w=[(1/max(l,2.),v) for v,l in G_[k] if v in hs_]; m_=sum(a*hs_[v] for a,v in w)/sum(a for a,_ in w) if w else hs_[k]; x=.5*hs_[k]+.5*m_
+            novo[k]=max(x,hr_[k]-1.1) if k in piso_ else max(x,ha_[k])
+        hs_.update(novo)
+suaviza(60)
+log('inclinacao depois',incl(hs_)); habs={}
+# pistas que se encostam (alcas, marginais) ficam no mesmo nivel: a menor acompanha a maior e se separa aos poucos
+larg=collections.defaultdict(float)
+for k_,i in enumerate(orig): larg[i]=max(larg[i],2*phw[k_])
+SG=[]
+for i in denso:
+    if i in larg:
+        ks=denso[i][1]
+        for u,v in zip(ks,ks[1:]):
+            if u in ha_ and v in ha_: SG.append((i,u,v))
+sgt=shapely.STRtree([shapely.LineString([u,v]) for _,u,v in SG]); ordem_=sorted((i for i in denso if i in larg),key=lambda i:(-larg[i],i)); pos_={i:n for n,i in enumerate(ordem_)}
+def nivela():
+  feito=set(); mud_=0; pr_=set()
+  for i in ordem_:
+      for k in denso[i][1]:
+          if k in feito or k not in hs_ : continue
+          feito.add(k); pk=shapely.Point(k); mel=(0.,0.)
+          for q_ in sgt.query(pk.buffer((larg[i]+16)/2+18)):
+              o,u,v=SG[q_]
+              if pos_[o]>=pos_[i]: continue
+              L_=math.dist(u,v); t_=min(max(((k[0]-u[0])*(v[0]-u[0])+(k[1]-u[1])*(v[1]-u[1]))/max(L_*L_,.01),0),1); hu=hs_[u]+(hs_[v]-hs_[u])*t_; dd=math.dist(k,(u[0]+(v[0]-u[0])*t_,u[1]+(v[1]-u[1])*t_))-(larg[i]+larg[o])/2
+              if dd<16 and abs(hu-hs_[k])<2.4: w=1-min(max((dd-1.2)/14.8,0),1); z_=1-min(max((abs(hu-hs_[k])-.9)/1.5,0),1); mel=max(mel,(w*w*(3-2*w)*z_,hu))
+          if mel[0]>0:
+              n_=hs_[k]+(mel[1]-hs_[k])*mel[0]
+              if abs(n_-hs_[k])>.02: hs_[k]=max(n_,ha_[k]); hr_[k]=min(hr_[k],hs_[k]+.7); sobe[k]=max(hs_[k]-ha_[k],0.); mud_+=1
+              if mel[0]>.8: pr_.add(k)
+  return mud_,pr_
+for r__ in range(4):
+  mud_,pr_=nivela(); livres=[k for k in sobe if k in hs_]; suaviza(12,pr_ if r__<3 else ())
+log('pontos nivelados com a pista vizinha',mud_,incl(hs_)); pior=sorted(((abs(hs_[u]-hs_[v])/l,u,v) for u in livres for v,l in G_[u] if v in hs_ and l>6),reverse=True)[:12:2]; log('piores',[(round(a,2),round(u[0]),round(u[1]),round(hs_[u]-ha_[u],1),round(hs_[v]-ha_[v],1),u in piso_,v in piso_) for a,u,v in pior])
+if 'inclina' in sys.argv: sys.exit()
+for i in denso:
+    ks=denso[i][1]
+    if any(k in sobe and k in hs_ and hs_[k]-ha_[k]>.03 for k in ks):
+        s_,l_,m_=eleva.get(i,(denso[i][0],None,np.zeros(len(ks),bool))); habs[i]=np.array([hs_[k] if k in sobe and k in hs_ else np.nan for k in ks]); eleva[i]=(s_,np.array([hs_[k]-ha_[k] if k in sobe and k in hs_ else 0. for k in ks]),m_)
 def group(A):
     A=np.asarray(A,float); k=cid(A[:,:2]); o=np.argsort(k,kind='stable'); A=A[o];k=k[o]; s=np.searchsorted(k,np.arange(len(CH)+1)); return A,s
 gb,sb=group(bl);gt,st=group(tr);gf,sf_=group(fences);ga,sa=group(animals);gl,sl_=group(lamps)
@@ -461,9 +537,22 @@ for i,k_,g in zip(a_,b_,cl_):
             Y=None
             if orig[i] in eleva:
                 s_,l_,m_=eleva[orig[i]]; gi=R['g'][orig[i]]; e=s_[-1]/max(gi.length,.01); sp=np.array([gi.project(shapely.Point(c_))*e for c_ in C]); up=np.interp(sp,s_,l_); pt_=np.interp(sp,s_,m_*1.)>.5
-                if up.max()>.03 or pt_.any(): Y=np.round((np.array([terra(*c_) for c_ in C])+up+20)*50)*2+pt_
+                if up.max()>.03 or pt_.any():
+                    ya=np.array([terra(*c_) for c_ in C])+up
+                    if orig[i] in habs: yb=np.interp(sp,s_,habs[orig[i]]); ya=np.where(np.isfinite(yb),yb,ya)
+                    Y=np.round((ya+20)*50)*2+pt_
             rp[k_].append((pr[i],C,Y))
 u16=lambda a:np.clip(np.round(a),0,65535).astype('<u2'); ANG=65535/(2*math.pi)
+# cor real do chao: 4 m por ponto, sem os telhados (preenchidos com o chao em volta)
+def chao_(k):
+    x_,z_=np.meshgrid(k[0]*CS+(np.arange(130)-.5)*4,k[1]*CS+(np.arange(130)-.5)*4); q_=sum(np.nan_to_num(SAT.cor(x_+a,z_+b)[:,:3],nan=0.) for a,b in((-1,-1),(1,-1),(-1,1),(1,1)))/4; r_=satelite.vivo(satelite.refletancia(q_)).reshape(130,130,3); m_=((SAT.altura(x_,z_)[1]<.35)&(q_[:,0]>0)).reshape(130,130)*1.
+    m_*=(r_.mean(2)<.45); o_=r_*m_[...,None]
+    for s_ in(2.,6.,20.): w_=ndi.gaussian_filter(m_,s_); f_=np.stack([ndi.gaussian_filter(r_[...,c_]*m_,s_) for c_ in range(3)],-1)/np.maximum(w_,1e-4)[...,None]; p_=np.clip(w_*3,0,1)[...,None]; o_=f_ if s_==2. else o_*pp_+f_*(1-pp_); pp_=p_ if s_==2. else np.maximum(pp_,p_)
+    o_=np.where(m_[...,None]>0,r_,o_); b_=io.BytesIO(); Image.fromarray((satelite.srgb(o_)*255).astype('u1')).save(b_,'WEBP',quality=62,method=2); return b_.getvalue()
+import concurrent.futures as cf_
+for k_ in {(math.floor(a*CS/4096),math.floor(b*CS/4096)) for a,b in chunks}: SAT._ab(f'{k_[0]}_{k_[1]}'); SAT._ab(f'h{k_[0]}_{k_[1]}')
+with cf_.ThreadPoolExecutor(4) as ex_: chao=list(ex_.map(chao_,chunks))
+log('chao MB',sum(map(len,chao))/1e6)
 blob=bytearray();index=[]
 for n,(ci_,cj_) in enumerate(chunks):
     o=np.array([ci_*CS,cj_*CS]); loc=lambda A:u16((A[:,:2]-o)/CS*65535)
@@ -471,15 +560,16 @@ for n,(ci_,cj_) in enumerate(chunks):
     s_=slice(n*(N+1)**2,(n+1)*(N+1)**2)
     d=struct.pack('<6H',len(b_),len(rp[n]),len(t_),len(f_),len(a__),len(l_))
     d+=u16((h[s_]+20)*50).tobytes()+np.column_stack([np.clip(v_[s_]*255,0,255) for v_ in(urb,rk,mud,sd,wat*1.)]).astype('u1').tobytes()
-    d+=np.column_stack([loc(b_),u16((b_[:,2]%(2*math.pi))*ANG),u16(b_[:,3]*100),u16(b_[:,4]*100),u16(b_[:,5]*100),u16(b_[:,6]+b_[:,7]*256)]).tobytes()
+    d+=np.column_stack([loc(b_),u16((b_[:,2]%(2*math.pi))*ANG),u16(b_[:,3]*100),u16(b_[:,4]*100),u16(b_[:,5]*100),u16(b_[:,6]+b_[:,7]*256),u16(b_[:,8])]).tobytes()
     d+=np.column_stack([loc(t_),u16(t_[:,2]+t_[:,3]*256)]).tobytes()
     d+=np.column_stack([loc(f_),u16((f_[:,2]%(2*math.pi))*ANG),u16(f_[:,3]*100)]).tobytes()
     d+=np.column_stack([loc(a__),u16((a__[:,2]%(2*math.pi))*ANG),u16(a__[:,3]+a__[:,4]*256)]).tobytes()
     d+=np.column_stack([loc(l_),u16((l_[:,2]%(2*math.pi))*ANG)]).tobytes()
     for (cl,sf,fl,wd_,vel),C,Y in rp[n]: d+=struct.pack('<5BH',cl,sf,fl|(16 if Y is not None else 0),int(wd_*10),vel,len(C))+u16((C-o)/CS*65535).tobytes()+(b'' if Y is None else u16(Y).tobytes())
+    im_=chao[n]; d+=struct.pack('<I',len(im_))+im_
     z=zlib.compress(d,9); index.append((ci_,cj_,len(blob),len(z),len(d))); blob+=z
 os.makedirs(OUT,exist_ok=True)
-with open(OUT+'/mundo.bin','wb') as f: f.write(struct.pack('<4sI',b'QXD2',len(index)));[f.write(struct.pack('<hhIII',*e)) for e in index];f.write(blob)
+with open(OUT+'/mundo.bin','wb') as f: f.write(struct.pack('<4sI',b'QXD3',len(index)));[f.write(struct.pack('<hhIII',*e)) for e in index];f.write(blob)
 log('mundo.bin MB',(len(blob))/1e6)
 exec(open(os.path.join(os.path.dirname(os.path.abspath(__file__)),'estrada_gps.py')).read())
 # relevo distante, 90 m
@@ -488,6 +578,12 @@ X,Z=np.meshgrid(fx0+np.arange(nx)*FS,fz0+np.arange(nzz)*FS); F=samp(ndi.gaussian
 for g in OCEAN: F[shapely.contains_xy(g,X.ravel(),Z.ravel())]=-3
 gd=np.hypot(X.ravel()-gp[0],Z.ravel()-gp[1]); F=np.where(gd<190,np.minimum(F,gbase-10),F)
 open(OUT+'/longe.bin','wb').write(struct.pack('<ffII',fx0,fz0,nx,nzz)+zlib.compress(u16((F+20)*50).tobytes(),9))
+# cor real do relevo distante: corredor a 64 m por ponto; fora dele, a cor da regiao mais proxima
+_i=sorted({(math.floor(a*CS/4096),math.floor(b*CS/4096)) for a,b in chunks}); i0,j0=min(a for a,b in _i),min(b for a,b in _i); L_=np.zeros(((max(b for a,b in _i)-j0+1)*64,(max(a for a,b in _i)-i0+1)*64,3)); M_=np.zeros(L_.shape[:2])
+for a,b in _i:
+    A_=SAT._ab(f'{a}_{b}'); 
+    if A_ is not None: q_=np.asarray(A_[::4,::4,:3]).reshape(64,8,64,8,3).mean((1,3)); L_[(b-j0)*64:(b-j0+1)*64,(a-i0)*64:(a-i0+1)*64]=satelite.vivo(satelite.refletancia(q_)); M_[(b-j0)*64:(b-j0+1)*64,(a-i0)*64:(a-i0+1)*64]=q_[...,0]>0
+ii_=ndi.distance_transform_edt(M_==0,return_distances=False,return_indices=True); F_=L_[ii_[0],ii_[1]]; B_=np.stack([ndi.gaussian_filter(F_[...,c_],9) for c_ in range(3)],-1); w_=ndi.gaussian_filter(M_,1.5)[...,None]*M_[...,None]; Image.fromarray((satelite.srgb(F_*w_+B_*(1-w_))*255).astype('u1')).save(OUT+'/chao_longe.webp',quality=80); json.dump([i0*4096,j0*4096,L_.shape[1]*64,L_.shape[0]*64],open(OUT+'/chao_longe.json','w'))
 # rota + pontos
 rc=shapely.get_coordinates(shapely.simplify(rl,2.5)); br122=0
 s=0;first=None

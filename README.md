@@ -2,9 +2,10 @@
 
 Jogo de corrida em mapa aberto, estilo Need for Speed Underground 2, feito no **Godot 4.7.2** para Android. Projeto de aprendizado, sem publicação.
 
-## O que já tem (versão 0.4)
+## O que já tem (versão 0.5)
 - **Rota real Fortaleza → Quixadá em escala 1:1**, 166,5 km: BR-116 e, a partir do km 72, BR-122 (é assim na vida real).
-- Ruas, contorno das casas e relevo reais. Fachadas são geradas no estilo da região.
+- **Casas nas coordenadas reais**: cerca de 365 mil construções, com contorno, altura e cor do telhado reais. O cadastro (Overture/OpenStreetMap/Google/Microsoft) é conferido com satélite: o que o satélite não confirma sai, e o que falta entra. Portas, janelas e cor das paredes são geradas no estilo da região.
+- **Chão com a cor real** do satélite CBERS-4A (4 m por ponto) e viadutos com rampas suaves.
 - **Açude do Cedro seco** com a barragem de 415 m de comprimento, 4 m de largura e 20 m de altura.
 - **Pedra da Galinha Choca** em tamanho real, com cabeça, corpo e rabo nas posições do mapa.
 - Três pisos com aderência, som e poeira próprios:
@@ -18,7 +19,10 @@ Jogo de corrida em mapa aberto, estilo Need for Speed Underground 2, feito no **
 - **Rodovia com dados reais**: pista dupla da BR-116 até a altura de Pacajus, pista simples depois, BR-122 estreita e sem acostamento; viadutos, alças, passarelas, defensas, postos, semáforos, paradas de ônibus, limites de velocidade, radares e marcos de km.
 - **GPS**: botão MAPA (ou toque no minimapa, ou tecla M) abre o mapa inteiro; toque num ponto ou escolha na lista, veja distância e tempo e inicie. A rota respeita a mão das ruas, avisa cada curva com o nome da rua e recalcula se você sair dela.
 - Sensibilidade do giro ajustável no menu (1 a 10).
-- 5 carros fictícios, nitro, freio de mão, 3 câmeras, minimapa, dia e noite, tráfego que segue as ruas.
+- **Carros reais**: Fiat Uno, VW Gol, Chevette, Fusca, Kombi, Hilux e Skyline R34. O Uno pode levar **escada no teto**: sem ela chega a 160 km/h, com ela a 680 km/h.
+- **Tráfego com ou sem** (menu). Os carros nascem longe ou fora de vista e nunca avançam sobre o jogador.
+- **Efeitos de velocidade**: câmera que abre e recua, borrão nas bordas, riscos de vento, poeira e tremor.
+- Nitro, freio de mão, 3 câmeras, minimapa, dia e noite, tráfego que segue as ruas.
 
 ## Abrir
 Godot 4.7.2 → *Importar* → `game/project.godot`. Para o APK: *Projeto → Exportar → Android*.
@@ -26,14 +30,15 @@ Godot 4.7.2 → *Importar* → `game/project.godot`. Para o APK: *Projeto → Ex
 Controles no PC: setas ou WASD, Espaço (freio de mão), Shift (nitro), C (câmera), M (mapa), R (voltar à pista), Esc (menu). Controle de videogame também funciona.
 
 ## Estrutura
-- `game/scripts/` — `mundo.gd` (mapa em blocos de 512 m), `marcos.gd` (barragem, Galinha, placas), `carro.gd` (física), `trafego.gd`, `estrada.gd` (placas, postos, passarelas, radares), `gps.gd` (rota), `mapa_gps.gd` (tela do mapa), `hud.gd`, `principal.gd` (céu, câmera, menu), `teste.gd` (fotos e piloto automático).
+- `game/scripts/` — `mundo.gd` (mapa em blocos de 512 m), `marcos.gd` (barragem, Galinha, placas), `carro.gd` (física), `trafego.gd`, `estrada.gd` (placas, postos, passarelas, radares), `gps.gd` (rota), `mapa_gps.gd` (tela do mapa), `hud.gd`, `principal.gd` (céu, câmera, menu), `rapidez.gd` (efeitos de velocidade), `teste.gd` (fotos e piloto automático).
 - `game/data/mundo.bin` — mapa pronto; `estrada.json` — sinalização; `malha.bin` — ruas do GPS. Todos gerados pelas ferramentas.
-- `tools/` — geradores em Python: `baixar_overture.py`, `gerar_mundo.py` (chama `estrada_gps.py`), `modelos.py` (Blender/bpy), `sons.py`, `baixar_texturas.py`, `atlas.py` (portas, janelas e folhagem), `importar.py` (compressão e mipmaps; rode após trocar texturas).
+- `tools/` — geradores em Python: `baixar_overture.py`, `gerar_mundo.py` (chama `estrada_gps.py`), `baixar_satelite.py`, `satelite.py` e `casas.py` (construções conferidas por satélite), `carros_reais.py` (prepara os carros), `modelos.py` (Blender/bpy), `sons.py`, `baixar_texturas.py`, `atlas.py` (portas, janelas e folhagem), `importar.py` (compressão e mipmaps; rode após trocar texturas).
 
 ## Limites conhecidos
 - A altura dos viadutos é estimada (cerca de 6 m por nível); o mapa só informa onde eles estão.
 - Os semáforos funcionam, mas o tráfego ainda não obedece a eles.
-- O tipo de piso vem do mapa quando existe; nas outras ruas é estimado pela região e pela densidade de casas.
+- O tipo de piso vem do mapa quando existe; nas outras ruas é estimado pela cor no satélite (acerto de cerca de 83% entre terra e pavimento no interior).
+- As fachadas não são cópias das casas reais: imagens de satélite não mostram a frente das casas.
 - A altura do relevo usa dados de 30 m, então pedras menores ficam suavizadas.
 
 ## Próximas versões
@@ -41,3 +46,18 @@ Corridas (circuito, sprint, drag, drift) → garagem e personalização → carr
 
 ## Créditos
 Mapa © colaboradores do OpenStreetMap e Overture Maps Foundation (ODbL). Relevo SRTM/NASA. Texturas Poly Haven (CC0).
+Satélite CBERS-4A/WPM: INPE. Alturas: Google Open Buildings 2.5D Temporal (CC BY 4.0).
+
+Modelos de carros, Sketchfab, CC BY 4.0 (modificados: malha simplificada, rodas separadas, pintura trocável; escada adicionada ao Uno):
+
+| Carro | Autor | Origem |
+|---|---|---|
+| Fiat Uno 2001 | B.M.A | https://sketchfab.com/3d-models/cf685e42e7b54f348f6d5c145f1175dc |
+| Gol G1 | egomes | https://sketchfab.com/3d-models/031c89966cd445e4ab1f8dda45f35dc0 |
+| Chevette SL 76 | Laerte.Hubaleque | https://sketchfab.com/3d-models/2322139894c545b6838000f08d853662 |
+| Fusca | soujagah | https://sketchfab.com/3d-models/cb6e82e73386448fb3b4e2dd25255a5e |
+| Kombi | winterborn | https://sketchfab.com/3d-models/d34fd744db1c4f84ad40c854ddbff9e9 |
+| Hilux | David_Holiday | https://sketchfab.com/3d-models/417915f419f945c8a424b2a7943eb25a |
+| Skyline R34 | Lexyc16 | https://sketchfab.com/3d-models/ff8fb2251dfa4bb9979e7022c5a6666c |
+| Ônibus | own.guest | https://sketchfab.com/3d-models/14fe03d792914d51b6c6250b393c44fd |
+| Caminhão | DanielZhabotinsky | https://sketchfab.com/3d-models/663a0953c038434a918cb85725c88ffa |
