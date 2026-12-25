@@ -23,6 +23,7 @@ def letreiros():
     global bl
     F_=np.flatnonzero(bl[:,6]<8); fr=np.column_stack([np.sin(bl[F_,2]),np.cos(bl[F_,2])]); pf=bl[F_,:2]+fr*bl[F_,4:5]/2; tf=cKDTree(pf); uso=collections.defaultdict(list); out=[]; vistos=[]
     itens=[(g.centroid,n_,b,c_+.0) for g,n_,b,c_ in zip(POI['g'],POI['nm'],POI['bc'],POI['cf']) if b not in SEM and b not in POSTO]+[(p,n_,c_ or '',1.5) for p,n_,c_ in PRED if not re.match(r'(?i)posto|bloco|galp|barragem|vertedouro|residencial|área de|casa grande|aeroporto',n_)]
+    itens=[v for v in itens if v[2]!='public_plaza' and not v[1].startswith('Praça ') and not catedral.LOTE.buffer(2).contains(v[0])]
     for p,nm,bc,cf in sorted(itens,key=lambda v:-v[3]):
         n_=limpa(nm)
         if len(n_)<3 or any(n_.lower()==a and math.hypot(p.x-x,p.y-z)<120 for a,x,z in vistos): continue
@@ -71,17 +72,24 @@ for g,s_,c_,n_ in _u:
         if sum(h_.area for h_ in jd)<a_.area*.12:   # sem canteiro no cadastro: canteiros recuados, com passeios em cruz
             c0=a_.centroid; m_=a_.minimum_rotated_rectangle; k_=shapely.get_coordinates(m_); e1=(k_[1]-k_[0]); e1=e1/max(np.linalg.norm(e1),.1); e2=np.array([-e1[1],e1[0]]); o_=np.array([c0.x,c0.y]); X_c=shapely.union_all([shapely.LineString([o_-e1*300,o_+e1*300]).buffer(1.7),shapely.LineString([o_-e2*300,o_+e2*300]).buffer(1.7),c0.buffer(min(6.,math.sqrt(a_.area)*.16))]); x0_,z0_,x1_,z1_=a_.bounds; Xg,Zg=np.meshgrid(np.arange(x0_,x1_,4)+2,np.arange(z0_,z1_,4)+2); vd_=satelite.ndvi(SAT.cor(Xg.ravel(),Zg.ravel())); cel_=[shapely.box(x-2.6,z-2.6,x+2.6,z+2.6) for x,z,v in zip(Xg.ravel(),Zg.ravel(),vd_) if v>.17]
             jd=[h_ for h_ in shapely.get_parts(shapely.union_all(cel_).buffer(2).buffer(-3.2).buffer(1.6).simplify(.5).intersection(a_.buffer(-2.2)).difference(X_c)) if h_.geom_type=='Polygon' and h_.area>8]   # verde so onde o satelite mostra verde
+        if n_ and 'Pascoa' in n_:   # Praca da Catedral: metade norte desenhada a partir da foto
+            _nb=catedral.PRACA_NORTE; jd=[h_ for g_ in jd for h_ in shapely.get_parts(g_.difference(_nb.buffer(1.2))) if h_.area>8]+[h_ for g_ in catedral.PRACA_CANT for h_ in shapely.get_parts(g_.intersection(a_.buffer(-.7))) if h_.geom_type=='Polygon' and h_.area>4]
+        if catedral.LOTE.contains(g.representative_point()): continue
         PRACAS.append((a_,jd,n_))
 PRU=shapely.union_all([p_[0] for p_ in PRACAS]); log('pracas',len(PRACAS),[p_[2] for p_ in PRACAS if p_[2]])
 _m=~shapely.intersects(shapely.points(bl[:,:2]),PRU)|(bl[:,3]*bl[:,4]<60); bl=bl[_m]
+PRU=shapely.union_all([PRU,catedral.LOTE]); _m=~shapely.intersects(shapely.points(bl[:,:2]),catedral.LOTE); log('lote da catedral: blocos retirados',int((~_m).sum())); bl=bl[_m]
+_s=np.flatnonzero((bl[:,0]<-268)&(bl[:,0]>-284)&(np.abs(bl[:,1]+237.5)<13)); bl[_s[bl[_s,6]<8],5:8]=[6.4,0,8]   # sobrado da balaustrada: dois pisos, laje, ocre
 postos_reais(); LOJAS=letreiros()
 PEG=shapely.union_all([PEG,PRU])   # sem capim, arvore sorteada ou poste dentro da praca
 def pracas():
     out=[]; rp_=np.random.default_rng(8)
     for a_,jd,n_ in PRACAS:
+        cat_=bool(n_) and 'Pascoa' in n_
         c_=a_.centroid; o_=np.array([c_.x,c_.y]); V=lambda T:np.round((T.reshape(-1,2)-o_),2).ravel().tolist() if len(T) else []
         ju=shapely.union_all(jd) if jd else shapely.Point(0,0); arv=[]; bc_=[]; lz_p=[]
         for h_ in jd:
+            if cat_ and catedral.PRACA_NORTE.contains(h_.centroid): continue
             for _ in range(max(1,int(h_.area/55))):
                 x0_,z0_,x1_,z1_=h_.bounds
                 for _t in range(12):
@@ -91,8 +99,10 @@ def pracas():
             for s_ in np.arange(3,b_.length-2,9.):
                 p_=b_.interpolate(s_); w_=b_.interpolate(s_+.4)
                 if a_.buffer(-.8).contains(p_) and not ju.buffer(.35).contains(p_): (bc_ if len(bc_)<=len(lz_p)*2 else lz_p).append([p_.x,p_.y,math.atan2(-(w_.y-p_.y),w_.x-p_.x)])
+        if cat_: arv+=[[*v[:2],0] for v in catedral.PRACA_ARV]; bc_+=[list(v) for v in catedral.PRACA_BANCO]
         R_=lambda A:[[round(a[0]-o_[0],2),round(a[1]-o_[1],2),round(float(a[2]),2)] for a in A]
         out.append(dict(t='praca',x=round(c_.x,2),z=round(c_.y,2),n=n_ or '',p=V(tri_solo(a_)),j=V(tri_solo(ju,5.)) if jd else [],b=[np.round(shapely.get_coordinates(h_.exterior)-o_,2).ravel().tolist() for h_ in jd],bo=np.round(shapely.get_coordinates(a_.exterior)-o_,2).ravel().tolist(),av=R_(arv),bc=R_(bc_),lz=R_(lz_p)))
+        if cat_: out[-1]['tj']=V(tri_solo(catedral.PRACA_TIJ.intersection(a_.buffer(-.3))))
     return out
 def trilhos():
     T=q(f"select geometry,class cl from '{D}/seg2.parquet' where subtype='rail'"); out=[]

@@ -1,9 +1,9 @@
 shader_type spatial;
 render_mode cull_disabled, specular_schlick_ggx;
-// Obras do Acude do Cedro. tipo: 0 parede do acude, 1 parede seca, 2 cantaria, 3 ceramica, 4 pedra dos galpoes, 5 telha, 6 reboco, 7 esquadria, 8 metal, 9 luminaria, 10 pedra do chale
+// Obras do Acude do Cedro. tipo: 0 parede do acude, 1 parede seca, 2 cantaria, 3 ceramica, 4 pedra dos galpoes, 5 telha, 6 reboco, 7 esquadria, 8 metal, 9 luminaria, 10 pedra do chale, 11 cobogo, 12 vitral, 13 chapa, 14 textura no chao, 15 bloquete vermelho
 #include "res://shaders/ruido.gdshaderinc"
 global uniform float noite;
-uniform int tipo=0; uniform vec3 cor : source_color=vec3(1.);
+uniform float sujo=1.; uniform int tipo=0; uniform vec3 cor : source_color=vec3(1.);
 uniform sampler2D tex : source_color, repeat_enable, filter_linear_mipmap_anisotropic;
 uniform sampler2D nor : hint_normal, repeat_enable, filter_linear_mipmap;
 varying vec3 p; varying vec3 no;
@@ -32,9 +32,18 @@ void fragment(){
 	} else if(tipo==3){ // ladrilho ceramico amarelo-alaranjado, assentado em fiadas atravessadas
 		vec4 b=blocos(UV,.215,.30,0.); vec3 a=texture(tex,p.xz/1.8).rgb; float l=clamp(dot(a,vec3(.33))/.33,.5,1.6), h=hb(vec2(b.x,7.)); c=h<.38?vec3(.47,.33,.19):h<.68?vec3(.60,.47,.32):h<.88?vec3(.36,.27,.18):vec3(.52,.45,.37); c*=mix(.80,1.10,fbm(p.xz*.55))*mix(1.,l,.4)*mix(.9,1.08,b.x); float jt=1.-smoothstep(.01,.05,px); c=mix(c,vec3(.17,.13,.09),(1.-smoothstep(.002,.012,b.y))*perto*jt*.85); c*=1.-.10*step(.5,fract(UV.x*22.))*step(.55,h)*(1.-smoothstep(.004,.016,px)); c=mix(c,vec3(.25,.24,.12),smoothstep(.55,.75,fbm(p.xz*1.3+5.))*.35*smoothstep(1.2,1.75,abs(UV.y-1.86))); nm.xy+=vec2(b.z,-b.w)*.05*jt; r=.8;
 	} else if(tipo==5){ vec2 t=vec2(UV.x,UV.y); vec3 a=texture(tex,t/2.6).rgb; float l=dot(a,vec3(.4,.4,.2)); c=vec3(.62,.255,.125)*COLOR.rgb*l*3.0*mix(.70,1.15,fbm(t*.55+p.xz*.03)); c=mix(c,vec3(.10,.09,.075)*(.6+l),smoothstep(.55,.78,fbm(t*vec2(.9,.35)+p.xz*.05))*.35); nm=texture(nor,t/2.6).rgb;
-	} else if(tipo==6){ vec3 a=texture(tex,vec2(UV.x,-p.y)/2.4).rgb; float l=clamp(dot(a,vec3(.33))/.5,.6,1.25); c*=mix(1.,l,.6)*mix(.84,1.06,fbm(vec2(p.x+p.z,p.y)*.35)); float s=smoothstep(.55,.9,vn(vec2((p.x+p.z)*3.,p.y*.3))); c*=1.-.28*s*(1.-abs(no.y)); c=mix(c,vec3(.36,.30,.23),smoothstep(.55,.72,fbm(vec2(p.x+p.z,p.y)*.8+3.))*.28); nm=mix(nm,texture(nor,vec2(UV.x,-p.y)/2.4).rgb,.6);
+	} else if(tipo==6){ vec3 a=texture(tex,vec2(UV.x,-p.y)/2.4).rgb; float l=clamp(dot(a,vec3(.33))/.5,.6,1.25); c*=mix(1.,l,.6)*mix(.84,1.06,fbm(vec2(p.x+p.z,p.y)*.35)); float s=smoothstep(.55,.9,vn(vec2((p.x+p.z)*3.,p.y*.3))); c*=1.-.28*sujo*s*(1.-abs(no.y)); c=mix(c,vec3(.36,.30,.23),smoothstep(.55,.72,fbm(vec2(p.x+p.z,p.y)*.8+3.))*.28*sujo); nm=mix(nm,texture(nor,vec2(UV.x,-p.y)/2.4).rgb,.6);
 	} else if(tipo==7){ // folhas de madeira com almofadas e venezianas
 		vec2 q=UV; float me=abs(q.x-.5); float ta=smoothstep(.0,.035,abs(fract(q.x*8.)-.5)*2.); float ve=.72+.28*step(.35,fract(q.y*14.)); float mo=step(.07,q.x)*step(q.x,.93)*step(.05,q.y)*step(q.y,.95)*step(.03,me)*step(.03,abs(q.y-.52)); c*=mix(.72,ve*mix(.85,1.,ta),mo)*mix(.8,1.1,vn(p.xy*3.+p.z)); if(me<.012) c*=.25; r=.7;
+	} else if(tipo==11){ // cobogo de ripas inclinadas (UV em metros)
+		float k=fract(UV.y/.165); float rp=smoothstep(.0,.10,k)*(1.-smoothstep(.50,.62,k)); float per2=1.-smoothstep(.09,.30,px); c=mix(vec3(.035,.025,.02),cor*mix(.55,1.1,k*1.7),mix(.48,rp,per2)); r=.85;
+	} else if(tipo==12){ // vitral de losangos com chumbo claro
+		vec2 q=UV/.34; q=vec2(q.x+q.y,q.x-q.y); vec2 fq=abs(fract(q)-.5); float ch=smoothstep(.40,.45,max(fq.x,fq.y)); vec2 cr=abs(fract(UV/vec2(.92,.8))-.5); ch=max(ch,smoothstep(.44,.47,max(cr.x,cr.y))); float perto2=1.-smoothstep(.06,.22,px); float hq=hb(floor(q)); vec3 v=mix(vec3(.07,.09,.10),vec3(.16,.19,.18),hq); c=mix(v,vec3(.62,.60,.55),mix(.30,ch,perto2)); r=mix(.22,.8,ch); EMISSION=vec3(1.,.72,.38)*noite*.55*(1.-ch)*(.5+hq);
+	} else if(tipo==13){ // chapa trapezoidal clara
+		float k=UV.x/.30*6.2832; float per3=1.-smoothstep(.05,.2,px); c*=mix(1.,.86+.14*sin(k),per3)*mix(.80,1.06,fbm(vec2(UV.x*.35,UV.y*.12)+p.xz*.03)); nm.x=.5+.22*cos(k)*per3; c=mix(c,vec3(.36,.24,.15),smoothstep(.66,.86,vn(vec2(UV.x*2.3,UV.y*.5)+p.xz*.21))*.22); r=.55; m=.15;
+	} else if(tipo==14){ vec3 a=texture(tex,p.xz/2.1).rgb; c*=a*mix(.82,1.12,fbm(p.xz*.33)); nm=texture(nor,p.xz/2.1).rgb;
+	} else if(tipo==15){ // bloquete vermelho
+		vec4 b=blocos(p.xz,.11,.22,0.); float pe=1.-smoothstep(.02,.09,length(fwidth(p.xz))); c*=mix(1.,mix(.70,1.25,b.x),mix(.25,1.,pe))*mix(.78,1.12,fbm(p.xz*.3)); c=mix(c,vec3(.30,.26,.23),(1.-smoothstep(.004,.012,b.y))*pe*.8); nm.xy+=vec2(b.z,-b.w)*.12*pe;
 	} else if(tipo==8){ m=.35; r=.42; c*=mix(.82,1.05,vn(p.xz*7.+p.y*5.)); c=mix(c,vec3(.34,.24,.15),smoothstep(.70,.86,vn(p.zx*11.+p.y*9.))*.4); }
 	else { EMISSION=vec3(1.,.95,.85)*noite*7.; c=vec3(.85); }
 	if(tipo!=8&&tipo!=9){ NORMAL_MAP=nm; NORMAL_MAP_DEPTH=1.2; } if(!FRONT_FACING) NORMAL=-NORMAL;

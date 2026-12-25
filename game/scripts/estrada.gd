@@ -119,7 +119,9 @@ func _praca(no: Node3D, o: Dictionary) -> void:
 	var chao := func(L: Array, dy: float, m: Material) -> void:
 		var V := PackedVector3Array(); for i in range(0, L.size(), 2): V.append(Vector3(L[i], alt.call(L[i], L[i + 1]) + dy, L[i + 1]))
 		if V.size(): _sup(no, V, m, false)
-	chao.call(o.p, .14, _tex_m("praca", "calcada", Color(1.9, 1.75, 1.55), .45)); chao.call(o.j, .26, _tex_m("canteiro", "sertao", Color(.95, 1.02, .55), .3))
+	if o.has("tj"): chao.call(o.p, .14, _tex_m("praca_clara", "concreto", Color(1.95, 1.8, 1.62), .4)); chao.call(o.tj, .165, mundo.mats.c_tijolao)
+	else: chao.call(o.p, .14, _tex_m("praca", "calcada", Color(1.9, 1.75, 1.55), .45))
+	chao.call(o.j, .26, _tex_m("canteiro", "sertao", Color(.95, 1.02, .55), .3))
 	var meio := func(L: Array, h: float, w: float) -> void:
 		var P := []; for i in range(0, L.size(), 2): P.append([o.x + L[i], o.z + L[i + 1]])
 		if P.size() > 2: _sup(no, _extr({x = o.x, z = o.z, p = P}, [Vector2(-w, -.3), Vector2(-w, h), Vector2(w, h), Vector2(w, -.3)], func(p: Vector2) -> float: return mundo.altura(p) - b), M.concreto, false)

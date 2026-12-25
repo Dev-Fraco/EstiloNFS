@@ -8,7 +8,7 @@ from scipy import ndimage as ndi
 from scipy.spatial import cKDTree
 sys.path.insert(0,os.path.dirname(os.path.abspath(__file__)))
 import casas, satelite, io
-import cedro
+import cedro, catedral, cruzeiro
 from PIL import Image
 D=sys.argv[1]; SAT=satelite.Satelite(D); OUT=os.path.join(os.path.dirname(os.path.abspath(__file__)),'../game/data')
 T0=time.time()
@@ -295,7 +295,7 @@ for g in sand: sd[ptree.query(g,predicate='contains')]=1
 urb=np.clip((bt.query_ball_point(np.column_stack([fx,fz]),70,return_length=True,workers=-1)-3)/16,0,1)
 urb=np.where(mud>0,0,urb); log('relevo ok')
 # ---- barragem, pedroes, casaroes e caminho do Cedro (tools/cedro.py)
-log('Cedro: crista - espelho',cedro.CRISTA-lvl); h=cedro.relevo(fx,fz,h,lvl); rk=np.where(cedro.verde(fx,fz)>0,cedro.encosta(fx,fz,rk,sl,noise(fx,fz,75.)),rk); dl_=cedro.LINHA; PEG=cedro.pegadas()
+log('Cedro: crista - espelho',cedro.CRISTA-lvl); h=cedro.relevo(fx,fz,h,lvl); rk=np.where(cedro.verde(fx,fz)>0,cedro.encosta(fx,fz,rk,sl,noise(fx,fz,75.)),rk); dl_=cedro.LINHA; h=cruzeiro.relevo(fx,fz,h); PEG=shapely.union_all([cedro.pegadas(),cruzeiro.PG.buffer(-6)])   # nada construido nem plantado em cima da Pedra do Cruzeiro
 # ---- Galinha Choca: tira o topo do relevo, a escultura em tamanho real entra por cima
 gp=np.array([float(lx(-39.0712387)),float(lz(-4.9862735))]); gd=np.hypot(fx-gp[0],fz-gp[1]); gbase=300.
 top=float(h[gd<60].max()); h=np.where(gd<190,np.minimum(h,gbase+ (h-gbase)*np.clip((gd-120)/70,0,1)),h); log('topo SRTM Galinha',top)
@@ -457,7 +457,7 @@ for pj,(g,p) in enumerate(zip(pieces,pr)):
     while s<g.length-6:
         a=np.array(g.interpolate(s).coords[0]);b=np.array(g.interpolate(s+1).coords[0]);t_=b-a;n_=np.array([-t_[1],t_[0]])*sd_; q_=a+n_*(p[3]/2+.9)
         lamps.append([*q_,math.atan2(-n_[0],-n_[1])]); s+=38 if p[0]<=3 else 46
-lamps=np.vstack([lamps,postes_foto()]); lp=shapely.points(lamps[:,:2]); a_,b_=pt.query(lp,predicate='dwithin',distance=6.5); bb=shapely.distance(lp[a_],pieces[b_])<phw[b_]+.5; ok=np.ones(len(lamps),bool); ok[a_[bb]]=0; lamps=lamps[ok]; log('postes',len(lamps))
+lamps=np.vstack([lamps,postes_foto()]); lp=shapely.points(lamps[:,:2]); a_,b_=pt.query(lp,predicate='dwithin',distance=6.5); bb=shapely.distance(lp[a_],pieces[b_])<phw[b_]+.5; ok=np.ones(len(lamps),bool); ok[a_[bb]]=0; ok&=~shapely.intersects(lp,catedral.SEM_POSTE); lamps=lamps[ok]; log('postes',len(lamps))
 
 # ---------------------------------------------------------------- grava
 _pp=shapely.STRtree([shapely.Point(o['x'],o['z']).buffer(17) for o in postos]); _k=np.ones(len(tr),bool); _k[_pp.query(shapely.points(tr[:,:2]),predicate='intersects')[0]]=0; tr=tr[_k]

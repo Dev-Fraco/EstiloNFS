@@ -52,6 +52,8 @@ Mapa © colaboradores do OpenStreetMap e Overture Maps Foundation (ODbL). Relevo
 Satélite CBERS-4A/WPM: INPE. Alturas: Google Open Buildings 2.5D Temporal (CC BY 4.0).
 Referência das ruas: 712 fotos do Panoramax, produção “Patricia UFBA”, CC BY-SA 4.0 (usadas só para observar; `tools/fotos_quixada.json` traz as posições delas, sob a mesma licença). Nenhuma foto está no jogo.
 
+Catedral, praça, CEP e Pedra do Cruzeiro: medidos em três fotos enviadas pelo dono do projeto (`tools/catedral.py`, `tools/cruzeiro.py`; rode os dois depois de `gerar_mundo.py`). As fotos não estão no repositório nem no jogo.
+
 Modelos de carros, Sketchfab, CC BY 4.0 (modificados: malha simplificada, rodas separadas, pintura trocável; escada adicionada ao Uno):
 
 | Carro | Autor | Origem |
